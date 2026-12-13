@@ -12,35 +12,53 @@
   const GOLD = "#F5C656";
   const GOLD_BRIGHT = "#FFE592";
   const GRID_THEMES = {
-    velvet: {
-      name: "VELVET NOEL",
-      bgA: "#B81C2C", bgB: "#6E0C18",
-      gridLine: "rgba(255, 224, 152, 0.34)",
+    cream: {
+      name: "NORDIC CREAM",
+      bgStyle: "cream",
+      bgA: "#FDF7EC", bgB: "#EFE2CB",
+      gridLine: "rgba(32, 112, 82, 0.22)",
+      accent: "#E02634", accentAlt: "#14161D",
+      textDark: true, rulerBg: "rgba(242, 232, 212, 0.94)",
+      snowPrimary: "rgba(110, 168, 198, 0.82)", snowSecondary: "rgba(206, 158, 56, 0.80)"
+    },
+    tartan: {
+      name: "WINTER TARTAN POP",
+      bgStyle: "tartan",
+      bgA: "#F9F2E3", bgB: "#ECE0C8",
+      gridLine: "rgba(255, 255, 255, 0.36)",
+      accent: "#127452", accentAlt: "#14161D",
+      textDark: true, rulerBg: "rgba(240, 232, 214, 0.94)",
+      snowPrimary: "rgba(108, 164, 196, 0.82)", snowSecondary: "rgba(206, 158, 56, 0.80)"
+    },
+    bokeh: {
+      name: "WARM BOKEH WINDOW",
+      bgStyle: "bokeh",
+      bgA: "#162C28", bgB: "#091116",
+      gridLine: "rgba(255, 224, 150, 0.22)",
       accent: "#F5C656", accentAlt: "#FFF6E0",
-      textDark: false, rulerBg: "rgba(42, 10, 16, 0.92)"
+      textDark: false, rulerBg: "rgba(12, 24, 24, 0.92)",
+      snowPrimary: "rgba(255, 250, 236, 0.78)", snowSecondary: "rgba(255, 229, 146, 0.78)"
     },
-    pine: {
-      name: "EVERGREEN LAB",
-      bgA: "#0F5640", bgB: "#072C22",
-      gridLine: "rgba(218, 255, 236, 0.30)",
-      accent: "#E02634", accentAlt: "#FFE592",
-      textDark: false, rulerBg: "rgba(8, 30, 24, 0.92)"
+    midnight: {
+      name: "MIDNIGHT SNOW",
+      bgStyle: "midnight",
+      bgA: "#102044", bgB: "#070D1E",
+      gridLine: "rgba(255, 224, 152, 0.28)",
+      accent: "#F5C656", accentAlt: "#FFF6E0",
+      textDark: false, rulerBg: "rgba(10, 18, 38, 0.92)",
+      snowPrimary: "rgba(255, 255, 255, 0.80)", snowSecondary: "rgba(220, 240, 255, 0.80)"
     },
-    frost: {
-      name: "FROST SILVER",
-      bgA: "#CEE8FF", bgB: "#90C4F6",
-      gridLine: "rgba(255, 255, 255, 0.56)",
-      accent: "#E02634", accentAlt: "#14161D",
-      textDark: true, rulerBg: "rgba(18, 28, 44, 0.90)"
-    },
-    cocoa: {
-      name: "WARM CHAMPAGNE",
-      bgA: "#F7E8CC", bgB: "#E4C694",
-      gridLine: "rgba(255, 255, 255, 0.52)",
-      accent: "#E02634", accentAlt: "#14161D",
-      textDark: true, rulerBg: "rgba(42, 28, 20, 0.90)"
+    aurora: {
+      name: "FROST AURORA",
+      bgStyle: "aurora",
+      bgA: "#0C1C38", bgB: "#1A143C",
+      gridLine: "rgba(206, 246, 255, 0.18)",
+      accent: "#54D6FF", accentAlt: "#E8FBFF",
+      textDark: false, rulerBg: "rgba(12, 22, 42, 0.92)",
+      snowPrimary: "rgba(244, 252, 255, 0.82)", snowSecondary: "rgba(176, 236, 255, 0.82)"
     }
   };
+  const THEME_ALIASES = { cocoa: "tartan", velvet: "tartan", plaid: "tartan", pine: "cream", nordic: "cream", frost: "aurora", night: "midnight", window: "bokeh" };
 
   const AGENT_NAMES = [
     "Noel", "Frost", "Pine", "Holly", "Star", "Glint",
@@ -173,8 +191,14 @@
     }
     avgR /= N; avgG /= N; avgB /= N;
 
-    // Smart Complementary Pop-Grid Theme Picker (warm cafe/portrait -> Cyber Lilac; cool/blue -> Lemon Yellow; dark/neutral -> Mint Cyber!)
-    const avgLum = 0.2126 * avgR + 0.7152 * avgG + 0.0722 * avgB; const autoTheme = (avgG > avgR - 8 && avgG > avgB + 12) ? "velvet" : (avgR > avgG + 16 && avgR > avgB + 14) ? "pine" : (avgLum < 92) ? "frost" : (avgB > avgR + 10) ? "cocoa" : "velvet";
+    // Smart Flagship Light-Editorial Holiday Picker (Nordic Cream vs Winter Tartan Pop)
+    let chromaSum = 0;
+    for (let i = 0; i < N; i++) {
+      const k = i * 4;
+      chromaSum += Math.max(data[k], data[k + 1], data[k + 2]) - Math.min(data[k], data[k + 1], data[k + 2]);
+    }
+    const meanChroma = chromaSum / N;
+    const autoTheme = meanChroma > 64 ? "cream" : "tartan";
 
     const gradSamples = [];
     for (let y = 1; y < ah - 1; y++) {
@@ -650,9 +674,10 @@
     }
 
     get activeTheme() {
-      if (STATE.mode === "pure") return GRID_THEMES.velvet;
-      const k = STATE.theme === "auto" ? (this.analysis ? this.analysis.autoTheme : "velvet") : STATE.theme;
-      return GRID_THEMES[k] || GRID_THEMES.velvet;
+      if (STATE.mode === "pure") return GRID_THEMES.cream;
+      const rawK = STATE.theme === "auto" ? (this.analysis ? this.analysis.autoTheme : "cream") : STATE.theme;
+      const k = THEME_ALIASES[rawK] || rawK;
+      return GRID_THEMES[k] || GRID_THEMES.cream;
     }
 
     resetSimState() {
@@ -1582,61 +1607,103 @@
 
     // Signature 3D Perspective Digital Grid Room Backdrop (matches 00:00 / 00:04 / 00:08 of reference!)
     renderPerspectiveGridBackdrop(ctx, W, H, theme) {
+      const style = theme.bgStyle || "cream";
       const bg = ctx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, theme.bgA);
       bg.addColorStop(1, theme.bgB);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle animated vanishing point breathing
-      const vx = W * 0.5 + Math.sin(this.time * 0.45) * 14;
-      const vy = H * 0.46 + Math.cos(this.time * 0.35) * 10;
-
       ctx.save();
-      ctx.strokeStyle = theme.gridLine;
-      ctx.lineWidth = 1.1;
-
-      // Radial perspective rays from center vanishing point to all 4 edges
-      const raysX = 10, raysY = 14;
-      ctx.beginPath();
-      for (let i = 0; i <= raysX; i++) {
-        const x = (i / raysX) * W;
-        ctx.moveTo(vx, vy); ctx.lineTo(x, 0);
-        ctx.moveTo(vx, vy); ctx.lineTo(x, H);
+      if (style === "cream") {
+        // Minimalist Scandinavian editorial dot matrix + double pine/gold border
+        ctx.fillStyle = "rgba(138, 164, 146, 0.65)";
+        const step = 27;
+        for (let gy = 66; gy < H - 22; gy += step) {
+          for (let gx = 21; gx < W - 15; gx += step) {
+            ctx.beginPath(); ctx.arc(gx, gy, 1.1, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.strokeStyle = "rgba(32, 108, 78, 0.34)"; ctx.lineWidth = 1.2;
+        ctx.strokeRect(15, 62, W - 30, H - 84);
+        ctx.strokeStyle = "rgba(206, 158, 52, 0.46)"; ctx.lineWidth = 0.8;
+        ctx.strokeRect(20, 67, W - 40, H - 94);
+      } else if (style === "tartan") {
+        // Woven Scottish holiday plaid (pine bands + twin berry stripes + champagne gold cross-threads)
+        const period = 78, bw = 28;
+        ctx.fillStyle = "rgba(22, 98, 74, 0.14)";
+        for (let x = 0; x < W; x += period) ctx.fillRect(x, 0, bw, H);
+        for (let y = 0; y < H; y += period) ctx.fillRect(0, y, W, bw);
+        ctx.fillStyle = "rgba(196, 44, 58, 0.22)";
+        for (let x = 41; x < W; x += period) { ctx.fillRect(x, 0, 2.5, H); ctx.fillRect(x + 6, 0, 2.5, H); }
+        for (let y = 41; y < H; y += period) { ctx.fillRect(0, y, W, 2.5); ctx.fillRect(0, y + 6, W, 2.5); }
+        ctx.fillStyle = "rgba(218, 166, 48, 0.28)";
+        for (let x = 13; x < W; x += period) ctx.fillRect(x, 0, 2, H);
+        for (let y = 13; y < H; y += period) ctx.fillRect(0, y, W, 2);
+        ctx.strokeStyle = "rgba(24, 96, 70, 0.38)"; ctx.lineWidth = 1.6;
+        ctx.strokeRect(14, 61, W - 28, H - 82);
+        ctx.strokeStyle = "rgba(214, 158, 44, 0.58)"; ctx.lineWidth = 1.0;
+        ctx.strokeRect(19, 66, W - 38, H - 92);
+      } else if (style === "bokeh") {
+        const bCols = ["rgba(255,214,122,0.18)", "rgba(255,236,176,0.16)", "rgba(72,204,152,0.14)", "rgba(238,86,102,0.12)"];
+        for (let k = 0; k < 28; k++) {
+          const bx = ((k * 137.5) % W), by = ((k * 89.3) % H), br = 22 + (k % 5) * 12;
+          ctx.fillStyle = bCols[k % bCols.length];
+          ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.strokeStyle = "rgba(255, 224, 150, 0.34)"; ctx.lineWidth = 1.2;
+        ctx.strokeRect(18, 64, W - 36, H - 94);
+      } else if (style === "aurora") {
+        ctx.strokeStyle = theme.gridLine; ctx.lineWidth = 0.8;
+        const step = 66, shift = (this.time * 7) % step;
+        ctx.beginPath();
+        for (let k = -H; k < W + H; k += step) {
+          ctx.moveTo(k + shift, 0); ctx.lineTo(k + shift + H, H);
+          ctx.moveTo(k - shift, H); ctx.lineTo(k - shift + H, 0);
+        }
+        ctx.stroke();
+      } else {
+        // Midnight 3D Perspective Grid Tunnel
+        const vx = W * 0.5 + Math.sin(this.time * 0.45) * 14;
+        const vy = H * 0.46 + Math.cos(this.time * 0.35) * 10;
+        ctx.strokeStyle = theme.gridLine;
+        ctx.lineWidth = 1.1;
+        const raysX = 10, raysY = 14;
+        ctx.beginPath();
+        for (let i = 0; i <= raysX; i++) {
+          const x = (i / raysX) * W;
+          ctx.moveTo(vx, vy); ctx.lineTo(x, 0);
+          ctx.moveTo(vx, vy); ctx.lineTo(x, H);
+        }
+        for (let j = 1; j < raysY; j++) {
+          const y = (j / raysY) * H;
+          ctx.moveTo(vx, vy); ctx.lineTo(0, y);
+          ctx.moveTo(vx, vy); ctx.lineTo(W, y);
+        }
+        ctx.stroke();
+        const depthRings = 9, drift = (this.time * 0.14) % 1;
+        ctx.beginPath();
+        for (let k = 0; k < depthRings; k++) {
+          const frac = Math.pow((k + drift) / depthRings, 1.65);
+          ctx.rect(vx - vx * frac, vy - vy * frac, W * frac, H * frac);
+        }
+        ctx.stroke();
       }
-      for (let j = 1; j < raysY; j++) {
-        const y = (j / raysY) * H;
-        ctx.moveTo(vx, vy); ctx.lineTo(0, y);
-        ctx.moveTo(vx, vy); ctx.lineTo(W, y);
-      }
-      ctx.stroke();
 
-      // Concentric perspective depth rectangles (expanding subtly with time for kinetic 3D tunnel feel!)
-      const depthRings = 9;
-      const drift = (this.time * 0.14) % 1;
-      ctx.beginPath();
-      for (let k = 0; k < depthRings; k++) {
-        const frac = Math.pow((k + drift) / depthRings, 1.65);
-        const rx = vx - vx * frac;
-        const ry = vy - vy * frac;
-        const rw = W * frac;
-        const rh = H * frac;
-        ctx.rect(rx, ry, rw, rh);
-      }
-      ctx.stroke();
-
-      // Holiday falling snow & twinkling top fairy-light garland
+      // Holiday falling snow (tinted for light cream/tartan paper) & twinkling top fairy-light garland
       const tNow = this.time;
+      const snowA = theme.snowPrimary || "rgba(255,255,255,0.68)";
+      const snowB = theme.snowSecondary || snowA;
       for (let s = 0; s < 32; s++) {
         const sx = ((s * 97.3 + Math.sin(tNow * (0.7 + (s % 4) * 0.25) + s) * 16) % W + W) % W;
         const sy = ((s * 61.7 + tNow * (18 + (s % 5) * 8)) % H + H) % H;
-        ctx.fillStyle = "rgba(255,255,255,0.68)";
+        ctx.fillStyle = (s % 3 === 0) ? snowB : snowA;
         ctx.beginPath();
-        ctx.arc(sx, sy, 1.2 + (s % 3) * 0.7, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 1.4 + (s % 3) * 0.7, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.strokeStyle = "rgba(32, 18, 22, 0.65)";
-      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = "rgba(32, 68, 52, 0.72)";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (let i = 0; i <= 24; i++) {
         const u = i / 24;

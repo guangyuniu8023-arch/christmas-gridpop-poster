@@ -2,11 +2,14 @@
 """Deterministic 6-Act Christmas Python Canvas Engine for Christmas GridPop Motion Poster.
 
 Offline anti-aliased Python renderer (NumPy + Pillow + optional OpenCV LINE_AA):
-- 4 Editorial Holiday 3D Perspective Grid palettes (Velvet Noel / Evergreen Lab / Frost Silver / Warm Champagne)
-- Live 3D parallax falling 6-point snowflakes, drifting warm fairy-light bokeh, and beat-synced top fairy garland
-- Holiday countdown ornament perimeter baubles (12, 24, 25, vector star, vector snowflake, sparkle)
-- 40+ festive designer cursors with smooth trails and twinkling micro star sparkles
-- 48-cell pixel snow matrix + real 5-color palette bar + white/red/gold pen-tool vector contours
+- 2 Flagship Light Editorial Holiday Backdrops (auto-selected):
+    * cream  — NORDIC CREAM (Scandinavian warm cream art-paper + sage dot-matrix + gold/pine double frame)
+    * tartan — WINTER TARTAN POP (Scottish pine/berry/gold woven holiday giftwrap plaid + textile twill)
+  Plus 3 optional dark-winter atmospheric themes (bokeh / midnight / aurora)
+- Lush top evergreen pine-needle garland with glowing vintage bulbs & swaying crimson-gold bauble
+- Die-cut holiday stickers (tree, gift box + candy cane, crown velvet bow, holly sprig, snow frosting cap)
+- 40+ festive designer cursors wearing mini Santa hats with smooth trails and star sparkles
+- 48-cell pixel snow matrix + real 5-color palette bar + fairy-light pen-tool vector contours
 - Dual red-and-gold double-bordered macro zoom callout cards (NOEL 2.4x CORE + GIFT 2.2x SPEC)
 - Golden-white starlight clarity scan resolving cleanly into 100% lossless unobstructed original photo
 """
@@ -19,6 +22,7 @@ from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+import xmas_stickers as xst
 
 try:
     import cv2  # type: ignore
@@ -42,58 +46,122 @@ WHITE = (255, 255, 255)
 RULER = 20.0
 
 XMAS_THEMES: dict[str, dict[str, Any]] = {
-    "velvet": {
-        "name": "VELVET NOEL",
-        "bgA": (184, 28, 44),
-        "bgB": (110, 12, 24),
-        "gridLine": (255, 224, 152, 0.34),
+    "cream": {
+        "name": "NORDIC CREAM",
+        "bgStyle": "cream",
+        "bgA": (253, 247, 236),
+        "bgB": (239, 226, 203),
+        "gridLine": (32, 112, 82, 0.20),
+        "accent": HOLLY_RED,
+        "pillBg": HOLLY_RED,
+        "pillFg": WHITE,
+        "textDark": True,
+        "rulerBg": (242, 232, 212, 0.94),
+        "rulerTick": (32, 108, 78),
+        "rulerText": (34, 72, 56, 215),
+        "artboardDraftBg": (255, 250, 240),
+        "artboardDraftAlpha": 0.56,
+        "snowPrimary": (110, 168, 198),
+        "snowSecondary": (206, 158, 56),
+        "bokehScale": 0.22,
+        "bokehColors": [(255, 248, 224), (255, 214, 120), (228, 66, 78), (42, 166, 120)],
+        "garlandWire": (32, 68, 52),
+    },
+    "tartan": {
+        "name": "WINTER TARTAN POP",
+        "bgStyle": "tartan",
+        "bgA": (249, 242, 227),
+        "bgB": (236, 224, 200),
+        "gridLine": (255, 255, 255, 0.35),
+        "accent": PINE_GREEN,
+        "pillBg": (18, 116, 82),
+        "pillFg": WHITE,
+        "textDark": True,
+        "rulerBg": (240, 232, 214, 0.94),
+        "rulerTick": (24, 98, 72),
+        "rulerText": (28, 74, 54, 215),
+        "artboardDraftBg": (255, 250, 240),
+        "artboardDraftAlpha": 0.60,
+        "snowPrimary": (108, 164, 196),
+        "snowSecondary": (206, 158, 56),
+        "bokehScale": 0.22,
+        "bokehColors": [(255, 250, 234), (255, 214, 120), (224, 62, 76), (34, 146, 104)],
+        "garlandWire": (28, 64, 48),
+    },
+    "bokeh": {
+        "name": "WARM BOKEH WINDOW",
+        "bgStyle": "bokeh",
+        "bgA": (22, 44, 40),
+        "bgB": (9, 17, 22),
+        "gridLine": (255, 224, 150, 0.18),
         "accent": GOLD,
-        "pillBg": (245, 198, 86),
-        "pillFg": (36, 14, 18),
-        "textDark": False,
-        "rulerBg": (42, 10, 16, 0.92),
-        "bokehColors": [(255, 224, 140), (255, 248, 226), (255, 130, 140), (140, 245, 200)],
-        "garlandWire": (46, 16, 22),
-    },
-    "pine": {
-        "name": "EVERGREEN LAB",
-        "bgA": (15, 86, 64),
-        "bgB": (7, 44, 34),
-        "gridLine": (218, 255, 236, 0.30),
-        "accent": HOLLY_RED,
         "pillBg": HOLLY_RED,
         "pillFg": WHITE,
         "textDark": False,
-        "rulerBg": (8, 30, 24, 0.92),
-        "bokehColors": [(255, 220, 125), (255, 250, 236), (255, 92, 104), (132, 250, 210)],
-        "garlandWire": (8, 38, 28),
+        "rulerBg": (12, 24, 24, 0.92),
+        "rulerTick": GOLD_BRIGHT,
+        "rulerText": (255, 240, 200, 185),
+        "artboardDraftBg": (24, 18, 22),
+        "artboardDraftAlpha": 0.45,
+        "snowPrimary": (255, 250, 236),
+        "snowSecondary": GOLD_BRIGHT,
+        "bokehScale": 0.72,
+        "bokehColors": [(255, 218, 128), (255, 244, 214), (238, 86, 102), (96, 222, 174)],
+        "garlandWire": (14, 38, 30),
     },
-    "frost": {
-        "name": "FROST SILVER",
-        "bgA": (206, 232, 255),
-        "bgB": (144, 196, 246),
-        "gridLine": (255, 255, 255, 0.56),
-        "accent": HOLLY_RED,
+    "midnight": {
+        "name": "MIDNIGHT SNOW",
+        "bgStyle": "midnight",
+        "bgA": (16, 32, 68),
+        "bgB": (7, 13, 30),
+        "gridLine": (255, 224, 152, 0.26),
+        "accent": GOLD,
         "pillBg": HOLLY_RED,
         "pillFg": WHITE,
-        "textDark": True,
-        "rulerBg": (18, 28, 44, 0.90),
-        "bokehColors": [(255, 255, 255), (255, 232, 168), (242, 92, 104), (170, 236, 255)],
-        "garlandWire": (32, 58, 72),
+        "textDark": False,
+        "rulerBg": (10, 18, 38, 0.92),
+        "rulerTick": GOLD_BRIGHT,
+        "rulerText": (255, 240, 200, 185),
+        "artboardDraftBg": (20, 24, 38),
+        "artboardDraftAlpha": 0.45,
+        "snowPrimary": WHITE,
+        "snowSecondary": (220, 240, 255),
+        "bokehScale": 0.85,
+        "bokehColors": [(255, 224, 140), (255, 248, 226), (132, 206, 255), (255, 118, 132)],
+        "garlandWire": (12, 24, 48),
     },
-    "cocoa": {
-        "name": "WARM CHAMPAGNE",
-        "bgA": (247, 232, 204),
-        "bgB": (228, 198, 148),
-        "gridLine": (255, 255, 255, 0.52),
-        "accent": HOLLY_RED,
+    "aurora": {
+        "name": "FROST AURORA",
+        "bgStyle": "aurora",
+        "bgA": (12, 28, 56),
+        "bgB": (26, 20, 60),
+        "gridLine": (206, 246, 255, 0.16),
+        "accent": ICE_CYAN,
         "pillBg": HOLLY_RED,
         "pillFg": WHITE,
-        "textDark": True,
-        "rulerBg": (42, 28, 20, 0.90),
-        "bokehColors": [(255, 250, 234), (255, 214, 120), (228, 66, 78), (42, 166, 120)],
-        "garlandWire": (68, 46, 30),
+        "textDark": False,
+        "rulerBg": (12, 22, 42, 0.92),
+        "rulerTick": (190, 242, 255),
+        "rulerText": (226, 248, 255, 195),
+        "artboardDraftBg": (16, 24, 42),
+        "artboardDraftAlpha": 0.45,
+        "snowPrimary": (244, 252, 255),
+        "snowSecondary": (176, 236, 255),
+        "bokehScale": 0.78,
+        "bokehColors": [(140, 245, 228), (168, 232, 255), (206, 178, 255), (255, 236, 174)],
+        "garlandWire": (18, 36, 56),
     },
+}
+
+THEME_ALIASES: dict[str, str] = {
+    "cocoa": "tartan",
+    "velvet": "tartan",
+    "plaid": "tartan",
+    "pine": "cream",
+    "nordic": "cream",
+    "frost": "aurora",
+    "night": "midnight",
+    "window": "bokeh",
 }
 
 XMAS_AGENT_NAMES = [
@@ -335,19 +403,17 @@ def analyze_photo(
     avg_r, avg_g, avg_b = rgb.mean(axis=(0, 1))
     avg_lum = 0.2126 * avg_r + 0.7152 * avg_g + 0.0722 * avg_b
 
-    # Smart Complementary Christmas Theme Picker:
-    # Green/lime/neutral -> Velvet Noel Crimson; Warm red/pink -> Evergreen Pine;
-    # Dark moody night -> Frost Silver; Cool blue -> Warm Champagne!
-    if avg_g > avg_r - 8.0 and avg_g > avg_b + 12.0:
-        auto_theme = "velvet"
-    elif avg_r > avg_g + 16.0 and avg_r > avg_b + 14.0:
-        auto_theme = "pine"
-    elif avg_lum < 92.0:
-        auto_theme = "frost"
-    elif avg_b > avg_r + 10.0:
-        auto_theme = "cocoa"
+    # Smart Flagship Light-Editorial Holiday Picker (Nordic Cream vs Winter Tartan Pop):
+    # Vivid / neon / high-chroma graphic posters -> airy NORDIC CREAM paper so the photo shines cleanly;
+    # Clean portraits / soft studio / monochrome / cozy shots -> tactile WINTER TARTAN POP giftwrap plaid!
+    c_max = np.maximum(np.maximum(rgb[:, :, 0], rgb[:, :, 1]), rgb[:, :, 2])
+    c_min = np.minimum(np.minimum(rgb[:, :, 0], rgb[:, :, 1]), rgb[:, :, 2])
+    mean_chroma = float(np.mean(c_max - c_min))
+    border_chroma = float(np.mean(np.max(border_pixels, axis=1) - np.min(border_pixels, axis=1)))
+    if border_chroma > 68.0 or mean_chroma > 64.0:
+        auto_theme = "cream"
     else:
-        auto_theme = "velvet"
+        auto_theme = "tartan"
 
     lum = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
 
@@ -915,6 +981,8 @@ class XmasStampCache:
             draw = ImageDraw.Draw(im)
             draw.polygon(poly, fill=col_a)
             draw.line(poly + [poly[0]], fill=wht_a, width=max(1, int(round(1.7 * s))), joint="curve")
+            # Cute tilted mini Santa hat perched on every festive arrow cursor!
+            xst.draw_mini_santa_hat(draw, pt, s)
         elif shape == "cross":
             w_out, w_in = max(1, int(round(3.8 * s))), max(1, int(round(1.65 * s)))
             draw.line([pt(12, 3.5), pt(12, 20.5)], fill=wht_a, width=w_out)
@@ -999,8 +1067,8 @@ class XmasGridPopRenderer:
         self.theme = self._resolve_theme()
         self.layout = self._compute_layout()
 
-        self.bg_gradient = self._build_bg_gradient()
-        bg_mid = tuple((self.theme["bgA"][c] + self.theme["bgB"][c]) * 0.5 for c in range(3))
+        self.bg_gradient = self._build_bg_backdrop()
+        bg_mid = tuple(float(v) for v in self.bg_gradient.mean(axis=(0, 1)))
         gl_r, gl_g, gl_b, gl_a = self.theme["gridLine"]
         self.grid_col_blended = tuple(int(round(gl_c * gl_a + bg_mid[i] * (1.0 - gl_a))) for i, gl_c in enumerate((gl_r, gl_g, gl_b)))
 
@@ -1031,20 +1099,163 @@ class XmasGridPopRenderer:
         self.start_run()
 
     def _resolve_theme(self) -> dict[str, Any]:
-        tk = self.cfg.get("theme", "auto")
+        tk = str(self.cfg.get("theme", "auto") or "auto").strip().lower()
         if tk == "auto":
             tk = self.analysis["autoTheme"]
-        return XMAS_THEMES.get(tk, XMAS_THEMES["velvet"])
+        tk = THEME_ALIASES.get(tk, tk)
+        return XMAS_THEMES.get(tk, XMAS_THEMES["cream"])
 
-    def _build_bg_gradient(self) -> np.ndarray:
-        a = np.array(self.theme["bgA"], dtype=np.float32)
-        b = np.array(self.theme["bgB"], dtype=np.float32)
-        u = np.linspace(0.0, 1.0, self.vid_w, dtype=np.float32)[None, :]
-        v = np.linspace(0.0, 1.0, self.vid_h, dtype=np.float32)[:, None]
-        w2, h2 = float(self.vid_w * self.vid_w), float(self.vid_h * self.vid_h)
-        t = (u * w2 + v * h2) / max(1.0, w2 + h2)
-        grad = a[None, None, :] * (1.0 - t[:, :, None]) + b[None, None, :] * t[:, :, None]
-        return np.clip(grad, 0.0, 255.0).astype(np.uint8)
+    def _build_bg_backdrop(self) -> np.ndarray:
+        """Build static high-craft holiday backdrop ONCE during init for zero per-frame overhead."""
+        w, h = self.vid_w, self.vid_h
+        style = self.theme.get("bgStyle", "cream")
+        u = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+        v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+
+        if style == "cream":
+            # Warm Scandinavian handmade editorial art-paper + subtle grain + minimalist sage dot-matrix & double frame
+            a = np.array([253.0, 247.0, 236.0], dtype=np.float32)
+            b = np.array([239.0, 226.0, 203.0], dtype=np.float32)
+            d = np.sqrt(((u - 0.5) * 1.15) ** 2 + ((v - 0.46) * 1.15) ** 2)
+            t = np.clip(d * 1.12, 0.0, 1.0)[:, :, None]
+            bg = a[None, None, :] * (1.0 - t) + b[None, None, :] * t
+            rng = np.random.default_rng(1225)
+            grain = rng.normal(0.0, 3.0, size=(h, w, 1)).astype(np.float32)
+            out = np.clip(bg + grain, 0.0, 255.0).astype(np.uint8)
+            # Bake subtle sage-pine editorial dot matrix & double pine/gold border ONCE
+            dot_col = (138, 164, 146)
+            step = max(36, int(round(54 * min(w, h) / 1080.0)))
+            P = self.layout["photo"]
+            px0, py0 = int(P["x"] * self.dpr) - 18, int(P["y"] * self.dpr) - 18
+            px1, py1 = int((P["x"] + P["w"]) * self.dpr) + 18, int((P["y"] + P["h"]) * self.dpr) + 18
+            for gy in range(int(round(132 * h / 1920.0)), h - 42, step):
+                for gx in range(42, w - 30, step):
+                    if px0 < gx < px1 and py0 < gy < py1:
+                        continue
+                    _draw_circle_aa(out, gx, gy, 2.0, dot_col, None, 1.0, 0.78)
+            _draw_rect_stroke(out, 30, 124, w - 60, h - 168, (32, 108, 78), 2, 0.34)
+            _draw_rect_stroke(out, 40, 134, w - 80, h - 188, (206, 158, 52), 1, 0.46)
+            return out
+
+        if style == "tartan":
+            # Tactile Scottish holiday giftwrap plaid (ivory + pine bands + twin berry stripes + champagne gold + twill)
+            bg = np.full((h, w, 3), [249.0, 242.0, 227.0], dtype=np.float32)
+            yy, xx = np.mgrid[0:h, 0:w]
+            period = max(96, int(round(156 * min(w, h) / 1080.0)))
+            bw = int(round(period * 0.36))
+            bx = ((xx % period) < bw).astype(np.float32)[:, :, None]
+            by = ((yy % period) < bw).astype(np.float32)[:, :, None]
+            pine = np.array([22.0, 98.0, 74.0], dtype=np.float32)
+            bg = bg * (1.0 - bx * 0.15) + pine * (bx * 0.15)
+            bg = bg * (1.0 - by * 0.15) + pine * (by * 0.15)
+            r1, r2 = int(round(period * 0.525)), int(round(period * 0.602))
+            rx = ((((xx + r1) % period) < 5) | (((xx + r2) % period) < 5)).astype(np.float32)[:, :, None]
+            ry = ((((yy + r1) % period) < 5) | (((yy + r2) % period) < 5)).astype(np.float32)[:, :, None]
+            berry = np.array([196.0, 44.0, 58.0], dtype=np.float32)
+            rm = np.maximum(rx, ry)
+            bg = bg * (1.0 - rm * 0.22) + berry * (rm * 0.22)
+            g1 = int(round(period * 0.166))
+            gx = (((xx + g1) % period) < 4).astype(np.float32)[:, :, None]
+            gy = (((yy + g1) % period) < 4).astype(np.float32)[:, :, None]
+            gold = np.array([218.0, 166.0, 48.0], dtype=np.float32)
+            gm = np.maximum(gx, gy)
+            bg = bg * (1.0 - gm * 0.28) + gold * (gm * 0.28)
+            twill = (((xx + yy) % 4) == 0).astype(np.float32)[:, :, None] * -5.0
+            rng = np.random.default_rng(1225)
+            grain = rng.normal(0.0, 2.2, size=(h, w, 1)).astype(np.float32)
+            out = np.clip(bg + twill + grain, 0.0, 255.0).astype(np.uint8)
+            _draw_rect_stroke(out, 28, 122, w - 56, h - 164, (24, 96, 70), 3, 0.38)
+            _draw_rect_stroke(out, 38, 132, w - 76, h - 184, (214, 158, 44), 2, 0.58)
+            return out
+
+        if style == "bokeh":
+            # Deep cozy forest-slate winter night with warm f/1.4 Christmas tree & fireplace optical bokeh rings
+            top = np.array([22.0, 44.0, 40.0], dtype=np.float32)
+            mid = np.array([13.0, 27.0, 30.0], dtype=np.float32)
+            bot = np.array([9.0, 17.0, 22.0], dtype=np.float32)
+            bg = np.where(
+                v[:, :, None] < 0.48,
+                top * (1.0 - v[:, :, None] / 0.48) + mid * (v[:, :, None] / 0.48),
+                mid * (1.0 - (v[:, :, None] - 0.48) / 0.52) + bot * ((v[:, :, None] - 0.48) / 0.52),
+            )
+            d_top = ((u - 0.5) / 0.65) ** 2 + ((v - 0.14) / 0.28) ** 2
+            d_bot = ((u - 0.5) / 0.72) ** 2 + ((v - 0.90) / 0.25) ** 2
+            bg = bg + np.exp(-d_top * 1.4)[:, :, None] * np.array([44.0, 34.0, 16.0], dtype=np.float32)
+            bg = bg + np.exp(-d_bot * 1.6)[:, :, None] * np.array([34.0, 26.0, 14.0], dtype=np.float32)
+            rng = np.random.default_rng(202612)
+            palette = [(255, 214, 122), (255, 236, 176), (255, 178, 92), (72, 204, 152), (238, 86, 102), (160, 224, 255)]
+            weights = [0.34, 0.26, 0.16, 0.10, 0.08, 0.06]
+            bokeh_layer = np.zeros((h, w, 3), dtype=np.float32)
+            scale_ref = min(w, h) / 1080.0
+            for layer_scale, count, alpha_range in [(1.0, 26, (0.12, 0.24)), (0.58, 38, (0.16, 0.32)), (0.28, 44, (0.24, 0.44))]:
+                for _ in range(count):
+                    if rng.random() < 0.72:
+                        zone = int(rng.integers(0, 4))
+                        if zone == 0:
+                            cx, cy = rng.uniform(0, w), rng.uniform(40, h * 0.26)
+                        elif zone == 1:
+                            cx, cy = rng.uniform(0, w), rng.uniform(h * 0.78, h - 30)
+                        elif zone == 2:
+                            cx, cy = rng.uniform(0, w * 0.18), rng.uniform(h * 0.18, h * 0.85)
+                        else:
+                            cx, cy = rng.uniform(w * 0.82, w), rng.uniform(h * 0.18, h * 0.85)
+                    else:
+                        cx, cy = rng.uniform(0, w), rng.uniform(0, h)
+                    rad = max(8, int(round(rng.uniform(36, 118) * layer_scale * scale_ref)))
+                    col = np.array(palette[int(rng.choice(len(palette), p=weights))], dtype=np.float32)
+                    al = float(rng.uniform(*alpha_range))
+                    x0, y0 = max(0, int(cx) - rad - 4), max(0, int(cy) - rad - 4)
+                    x1, y1 = min(w, int(cx) + rad + 5), min(h, int(cy) + rad + 5)
+                    if x1 <= x0 or y1 <= y0:
+                        continue
+                    yy, xx = np.mgrid[y0:y1, x0:x1]
+                    rr = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / max(1.0, float(rad))
+                    disc = np.clip((1.0 - rr) * 4.5, 0.0, 1.0) * 0.62
+                    rim = np.exp(-((rr - 0.86) / 0.12) ** 2) * 0.48
+                    mask = np.clip(disc + rim, 0.0, 1.0) * al
+                    bokeh_layer[y0:y1, x0:x1] += mask[:, :, None] * col[None, None, :]
+            if HAS_CV2:
+                bokeh_layer = cv2.GaussianBlur(bokeh_layer, (0, 0), sigmaX=4.2)
+            out = np.clip(bg + bokeh_layer, 0.0, 255.0).astype(np.uint8)
+            _draw_rect_stroke(out, 36, 128, w - 72, h - 188, (255, 224, 150), 2, 0.34)
+            _draw_rect_stroke(out, 46, 138, w - 92, h - 208, (255, 224, 150), 1, 0.18)
+            return out
+
+        if style == "aurora":
+            # Arctic northern lights emerald/cyan/violet ribbons + starlight
+            c_top = np.array([12.0, 28.0, 56.0], dtype=np.float32)
+            c_mid = np.array([14.0, 62.0, 78.0], dtype=np.float32)
+            c_bot = np.array([26.0, 20.0, 60.0], dtype=np.float32)
+            bg = np.where(
+                v[:, :, None] < 0.48,
+                c_top * (1.0 - v[:, :, None] / 0.48) + c_mid * (v[:, :, None] / 0.48),
+                c_mid * (1.0 - (v[:, :, None] - 0.48) / 0.52) + c_bot * ((v[:, :, None] - 0.48) / 0.52),
+            )
+            w1 = np.exp(-(((v - 0.18 - 0.10 * np.sin(u * 5.2 + 0.3)) / 0.11) ** 2))[:, :, None]
+            w2 = np.exp(-(((v - 0.42 + 0.08 * np.cos(u * 4.0 - 0.6)) / 0.14) ** 2))[:, :, None]
+            w3 = np.exp(-(((v - 0.84 - 0.07 * np.sin(u * 3.6 + 1.2)) / 0.12) ** 2))[:, :, None]
+            bg = bg + w1 * np.array([34.0, 158.0, 134.0], dtype=np.float32) * 0.62
+            bg = bg + w2 * np.array([48.0, 128.0, 176.0], dtype=np.float32) * 0.42
+            bg = bg + w3 * np.array([112.0, 74.0, 186.0], dtype=np.float32) * 0.58
+            out = np.clip(bg, 0.0, 255.0).astype(np.uint8)
+            rng = np.random.default_rng(7725)
+            for _ in range(85):
+                _draw_circle_aa(out, int(rng.integers(12, w - 12)), int(rng.integers(60, h - 24)), float(rng.uniform(0.9, 2.2)), (228, 252, 255), None, 1.0, float(rng.uniform(0.3, 0.85)))
+            _draw_rect_stroke(out, 32, 126, w - 64, h - 172, (164, 244, 255), 2, 0.28)
+            return out
+
+        # midnight (Deep winter night blue + warm skylight + starfield)
+        top = np.array([16.0, 32.0, 68.0], dtype=np.float32)
+        bot = np.array([7.0, 13.0, 30.0], dtype=np.float32)
+        bg = top[None, None, :] * (1.0 - v[:, :, None]) + bot[None, None, :] * v[:, :, None]
+        d2 = ((u - 0.5) / 0.55) ** 2 + ((v - 0.22) / 0.42) ** 2
+        glow = np.exp(-d2 * 1.4)[:, :, None] * np.array([32.0, 38.0, 56.0], dtype=np.float32)
+        out = np.clip(bg + glow, 0.0, 255.0).astype(np.uint8)
+        rng = np.random.default_rng(1225)
+        for _ in range(95):
+            col = (255, 246, 214) if rng.random() < 0.45 else (210, 232, 255)
+            _draw_circle_aa(out, int(rng.integers(12, w - 12)), int(rng.integers(60, h - 24)), float(rng.uniform(1.0, 2.4)), col, None, 1.0, float(rng.uniform(0.35, 0.85)))
+        return out
 
     @staticmethod
     def _build_drop_shadow(w_px: int, h_px: int, blur_logical: int, off_y_logical: int, opacity: float) -> tuple[np.ndarray, int]:
@@ -1060,9 +1271,10 @@ class XmasGridPopRenderer:
         img_aspect = self.analysis["aspect"]
         mode = self.cfg.get("mode", "xmas")
         is_polaroid = mode == "polaroid"
+        is_tall = H > W * 1.2
 
-        pad_top = RULER + (88.0 if not is_polaroid else 46.0)
-        pad_bottom = 78.0 + (78.0 if is_polaroid else 16.0)
+        pad_top = RULER + (116.0 if is_tall else 86.0)
+        pad_bottom = (144.0 if is_tall else 96.0) + (48.0 if is_polaroid else 0.0)
         pad_side = RULER + max(36.0, min(82.0, W * 0.085))
         avail_w = max(160.0, W - pad_side * 2.0)
         avail_h = max(160.0, H - pad_top - pad_bottom)
@@ -1073,7 +1285,7 @@ class XmasGridPopRenderer:
             pw = avail_w
             ph = pw / img_aspect
 
-        px, py = round((W - pw) / 2.0), round(pad_top + (avail_h - ph) / 2.0)
+        px, py = round((W - pw) / 2.0), round(pad_top + (avail_h - ph) * 0.42)
         pw, ph = round(pw), round(ph)
         card_pad_x = round(max(15.0, pw * 0.044)) if is_polaroid else 0
         card_pad_top = round(max(15.0, pw * 0.044)) if is_polaroid else 0
@@ -1088,51 +1300,66 @@ class XmasGridPopRenderer:
     def _init_holiday_atmosphere(self) -> None:
         r_atmo = ParkMillerRNG(int(self.cfg.get("seed", 20261225)) + 77)
         b_cols = self.theme["bokehColors"]
-        # 18 soft floating fairy-light bokeh orbs
+        # 24 rich floating warm fairy-light bokeh orbs
         self.bokeh_orbs = []
-        for i in range(18):
+        for i in range(24):
             self.bokeh_orbs.append({
                 "x0": r_atmo.rand(0.02, 0.98) * self.vid_w,
                 "y0": r_atmo.rand(0.04, 0.96) * self.vid_h,
-                "r": int(round(r_atmo.rand(24.0, 68.0))),
+                "r": int(round(r_atmo.rand(32.0, 82.0))),
                 "col": b_cols[i % len(b_cols)],
                 "phase": r_atmo.rand(0.0, math.tau),
                 "speed": r_atmo.rand(0.45, 1.35),
-                "amp_x": r_atmo.rand(12.0, 36.0),
-                "amp_y": r_atmo.rand(10.0, 28.0),
-                "base_a": r_atmo.rand(0.18, 0.42),
+                "amp_x": r_atmo.rand(14.0, 42.0),
+                "amp_y": r_atmo.rand(12.0, 32.0),
+                "base_a": r_atmo.rand(0.24, 0.50),
             })
 
-        # 36 multi-depth snowflakes (delicate 6-spoke crystal flakes + soft winter snow specks)
+        # 48 multi-depth snowflakes (bigger crisp 6-spoke ice crystals + soft snow puffs)
         self.snowflakes = []
-        for i in range(36):
-            is_crystal = (i % 3 == 0)
+        for i in range(48):
+            is_crystal = (i % 3 != 2)
             self.snowflakes.append({
                 "x0": r_atmo.rand(0.0, 1.0) * self.vid_w,
                 "y0": r_atmo.rand(0.0, 1.0) * self.vid_h,
-                "vy": r_atmo.rand(36.0, 96.0) if not is_crystal else r_atmo.rand(28.0, 62.0),
+                "vy": r_atmo.rand(42.0, 112.0) if not is_crystal else r_atmo.rand(34.0, 74.0),
                 "sway_f": r_atmo.rand(0.6, 1.8),
-                "sway_a": r_atmo.rand(12.0, 34.0),
+                "sway_a": r_atmo.rand(16.0, 44.0),
                 "phase": r_atmo.rand(0.0, math.tau),
-                "size": r_atmo.rand(8.0, 16.0) if is_crystal else r_atmo.rand(2.2, 5.2),
+                "size": r_atmo.rand(11.0, 22.0) if is_crystal else r_atmo.rand(3.0, 6.8),
                 "rot_v": r_atmo.rand(-0.9, 0.9),
                 "crystal": is_crystal,
-                "alpha": r_atmo.rand(0.45, 0.88),
+                "alpha": r_atmo.rand(0.55, 0.92),
             })
 
-        # Top festive fairy-light garland bulbs (13 twinkling bulbs across the top catenary)
-        bulb_cols = [(255, 224, 130), (255, 76, 88), (255, 250, 232), (82, 238, 178)]
-        self.garland_bulbs = []
-        n_bulbs = 13
-        for i in range(n_bulbs):
-            u = (i + 0.5) / float(n_bulbs)
-            sag = math.sin(u * math.pi) * 28.0
-            self.garland_bulbs.append({
-                "x": u * self.vid_w,
-                "y": 46.0 + sag,
-                "col": bulb_cols[i % len(bulb_cols)],
-                "phase": i * 0.72,
+        # 12 subtle foreground edge snowflakes (strictly outer left/right margins for 3D depth)
+        self.fg_snow = []
+        for i in range(12):
+            on_left = (i % 2 == 0)
+            self.fg_snow.append({
+                "x0": r_atmo.rand(0.01, 0.13) * self.vid_w if on_left else r_atmo.rand(0.87, 0.99) * self.vid_w,
+                "y0": r_atmo.rand(0.0, 1.0) * self.vid_h,
+                "vy": r_atmo.rand(78.0, 138.0),
+                "sway_f": r_atmo.rand(0.8, 1.6),
+                "sway_a": r_atmo.rand(10.0, 22.0),
+                "phase": r_atmo.rand(0.0, math.tau),
+                "size": r_atmo.rand(13.0, 20.0),
+                "rot_v": r_atmo.rand(-1.1, 1.1),
             })
+
+        # Pre-render high-craft 4x supersampled die-cut Christmas decorations ONCE
+        self.pine_garland, raw_bulbs = xst.build_top_pine_garland(self.vid_w)
+        self.garland_bulbs = [{"x": bx, "y": by, "col": bcol, "phase": idx * 0.78} for idx, (bx, by, bcol) in enumerate(raw_bulbs)]
+
+        scale_ref = min(self.vid_w, self.vid_h) / 1080.0
+        self.tree_sticker = xst.build_christmas_tree_sticker(int(round(230 * scale_ref)))
+        self.gift_sticker = xst.build_gift_and_candycane_sticker(int(round(192 * scale_ref)))
+        self.crown_bow = xst.build_frame_crown_bow(int(round(188 * scale_ref)))
+        self.holly_sprig = xst.build_holly_sprig_sticker(int(round(124 * scale_ref)))
+        self.bauble_sticker = xst.build_hanging_ornament_bauble(int(round(78 * scale_ref)))
+        self.candycane_rim_px = 12
+        self.candycane_border = xst.build_candycane_frame_border(self.pw_px, self.ph_px, self.candycane_rim_px)
+        self.snow_cap = xst.build_snow_frosting_cap(self.pw_px)
 
     def _build_stage_mask(self, poly_full: list[tuple[float, float]]) -> np.ndarray:
         sh, sw = self.stage_sy1 - self.stage_sy0, self.stage_sx1 - self.stage_sx0
@@ -1203,14 +1430,14 @@ class XmasGridPopRenderer:
             tasks.append(t)
             return t
 
-        # Holiday countdown perimeter ornament baubles (DEC 12 / 24 / 25 + vector star/snow/sparkle!)
+        # Holiday countdown perimeter ornament baubles (cleanly spaced away from crown bow & holly sprig)
         self.outer_nodes = [
-            {"side": "top", "t": 0.42, "off": -23.0, "kind": "text", "label": "12"},
-            {"side": "top", "t": 0.86, "off": -23.0, "kind": "text", "label": "24"},
-            {"side": "right", "t": 0.22, "off": 23.0, "kind": "text", "label": "25"},
-            {"side": "right", "t": 0.56, "off": 23.0, "kind": "sparkle", "label": ""},
-            {"side": "left", "t": 0.44, "off": -23.0, "kind": "star", "label": ""},
-            {"side": "left", "t": 0.78, "off": -23.0, "kind": "snow", "label": ""},
+            {"side": "top", "t": 0.24, "off": -24.0, "kind": "text", "label": "12"},
+            {"side": "top", "t": 0.78, "off": -24.0, "kind": "text", "label": "24"},
+            {"side": "right", "t": 0.24, "off": 24.0, "kind": "text", "label": "25"},
+            {"side": "right", "t": 0.56, "off": 24.0, "kind": "sparkle", "label": ""},
+            {"side": "left", "t": 0.46, "off": -24.0, "kind": "star", "label": ""},
+            {"side": "left", "t": 0.78, "off": -24.0, "kind": "snow", "label": ""},
         ]
 
         t_artboard = mk(1, 0.42, {"type": "artboard"}, [])
@@ -1297,9 +1524,9 @@ class XmasGridPopRenderer:
         size_px = int(round(size * self.dpr))
         for zt in A["zoomTargets"]:
             if zt["corner"] == "tl":
-                zx, zy = max(RULER + 12.0, P["x"] - round(size * 0.28)), P["y"] + 8.0
+                zx, zy = max(RULER + 12.0, P["x"] - round(size * 0.26)), P["y"] + 48.0
             else:
-                zx, zy = min(self.W - size - 12.0, P["x"] + P["w"] - round(size * 0.72)), P["y"] + P["h"] - size - 10.0
+                zx, zy = min(self.W - size - 12.0, P["x"] + P["w"] - round(size * 0.74)), P["y"] + P["h"] - size - 14.0
             zc = {**zt, "x": zx, "y": zy, "w": size, "h": size, "tx": P["x"] + zt["nx"] * P["w"], "ty": P["y"] + zt["ny"] * P["h"], "vis": False, "popP": 0.0}
             self.zoom_cards.append(zc)
             sw_c = min(A["iw"], A["ih"]) * 0.24
@@ -1875,70 +2102,103 @@ class XmasGridPopRenderer:
         ]
 
     def _render_perspective_grid_and_holiday_bg(self, frame: np.ndarray) -> None:
-        # 1. Soft drifting fairy-light bokeh orbs
+        # 1. Soft drifting fairy-light bokeh orbs (gently toned on light cream/tartan paper)
         t = self.time
         beat_pulse = 0.5 + 0.5 * math.sin(t * (128.0 / 60.0) * math.pi)
+        style = self.theme.get("bgStyle", "cream")
+        b_scale = float(self.theme.get("bokehScale", 0.35))
         for orb in self.bokeh_orbs:
             ox = orb["x0"] + math.sin(t * orb["speed"] * 0.5 + orb["phase"]) * orb["amp_x"]
             oy = orb["y0"] + math.cos(t * orb["speed"] * 0.4 + orb["phase"]) * orb["amp_y"]
-            twinkle = orb["base_a"] * (0.72 + 0.28 * math.sin(t * 2.4 + orb["phase"]))
-            glow = self.stamps.radial_glow(orb["col"], orb["r"])
-            _add_glow_onto_rgb(frame, glow, int(round(ox - glow.shape[1] * 0.5)), int(round(oy - glow.shape[0] * 0.5)), twinkle)
+            twinkle = orb["base_a"] * b_scale * (0.72 + 0.28 * math.sin(t * 2.4 + orb["phase"]))
+            if twinkle > 0.015:
+                glow = self.stamps.radial_glow(orb["col"], orb["r"])
+                _add_glow_onto_rgb(frame, glow, int(round(ox - glow.shape[1] * 0.5)), int(round(oy - glow.shape[0] * 0.5)), twinkle)
 
-        # 2. 3D Perspective Grid Tunnel
-        col = self.grid_col_blended
-        vx = (self.W * 0.5 + math.sin(t * 0.45) * 14.0) * self.dpr
-        vy = (self.H * 0.46 + math.cos(t * 0.35) * 10.0) * self.dpr
-        W_px, H_px = float(self.vid_w), float(self.vid_h)
-        if HAS_CV2:
-            th = max(1, int(round(1.05 * self.dpr)))
-            ivx, ivy = int(round(vx)), int(round(vy))
-            for i in range(11):
-                x = int(round((i / 10.0) * W_px))
-                cv2.line(frame, (ivx, ivy), (x, 0), col, th, cv2.LINE_AA)
-                cv2.line(frame, (ivx, ivy), (x, self.vid_h), col, th, cv2.LINE_AA)
-            for j in range(1, 14):
-                y = int(round((j / 14.0) * H_px))
-                cv2.line(frame, (ivx, ivy), (0, y), col, th, cv2.LINE_AA)
-                cv2.line(frame, (ivx, ivy), (self.vid_w, y), col, th, cv2.LINE_AA)
-            drift = (t * 0.14) % 1.0
-            for k in range(9):
-                frac = ((k + drift) / 9.0) ** 1.65
-                rx0, ry0 = int(round(vx - vx * frac)), int(round(vy - vy * frac))
-                cv2.rectangle(frame, (rx0, ry0), (int(round(rx0 + W_px * frac)), int(round(ry0 + H_px * frac))), col, th, cv2.LINE_AA)
-        else:
-            pil = Image.fromarray(frame, mode="RGB")
-            draw = ImageDraw.Draw(pil, "RGBA")
-            gl_r, gl_g, gl_b, gl_a = self.theme["gridLine"]
-            rgba = (int(gl_r), int(gl_g), int(gl_b), int(255 * gl_a))
-            for i in range(11):
-                x = (i / 10.0) * W_px
-                draw.line([(vx, vy), (x, 0)], fill=rgba, width=2)
-                draw.line([(vx, vy), (x, H_px)], fill=rgba, width=2)
-            for j in range(1, 14):
-                y = (j / 14.0) * H_px
-                draw.line([(vx, vy), (0, y)], fill=rgba, width=2)
-                draw.line([(vx, vy), (W_px, y)], fill=rgba, width=2)
-            frame[:, :, :] = np.asarray(pil)
+        # 2. Animated Style-Specific Background Layer (cream/tartan static patterns already baked into bg_gradient!)
+        W_px, H_px = self.vid_w, self.vid_h
+        if style == "midnight":
+            col = self.grid_col_blended
+            vx = (self.W * 0.5 + math.sin(t * 0.45) * 14.0) * self.dpr
+            vy = (self.H * 0.46 + math.cos(t * 0.35) * 10.0) * self.dpr
+            if HAS_CV2:
+                th = max(1, int(round(1.05 * self.dpr)))
+                ivx, ivy = int(round(vx)), int(round(vy))
+                for i in range(11):
+                    x = int(round((i / 10.0) * W_px))
+                    cv2.line(frame, (ivx, ivy), (x, 0), col, th, cv2.LINE_AA)
+                    cv2.line(frame, (ivx, ivy), (x, H_px), col, th, cv2.LINE_AA)
+                for j in range(1, 14):
+                    y = int(round((j / 14.0) * H_px))
+                    cv2.line(frame, (ivx, ivy), (0, y), col, th, cv2.LINE_AA)
+                    cv2.line(frame, (ivx, ivy), (W_px, y), col, th, cv2.LINE_AA)
+                drift = (t * 0.14) % 1.0
+                for k in range(9):
+                    frac = ((k + drift) / 9.0) ** 1.65
+                    rx0, ry0 = int(round(vx - vx * frac)), int(round(vy - vy * frac))
+                    cv2.rectangle(frame, (rx0, ry0), (int(round(rx0 + W_px * frac)), int(round(ry0 + H_px * frac))), col, th, cv2.LINE_AA)
+        elif style == "aurora":
+            col = self.grid_col_blended
+            step = max(84, int(round(132 * min(W_px, H_px) / 1080.0)))
+            shift = int(round((t * 14.0) % step))
+            if HAS_CV2:
+                for k in range(-H_px, W_px + H_px, step):
+                    cv2.line(frame, (k + shift, 0), (k + shift + H_px, H_px), col, 1, cv2.LINE_AA)
+                    cv2.line(frame, (k - shift, H_px), (k - shift + H_px, 0), col, 1, cv2.LINE_AA)
+        elif style == "bokeh":
+            # Twinkling golden window stars in perimeter margins
+            for k in range(10):
+                sx = 88 + (k * 103) % max(100, W_px - 176)
+                sy = 180 + (k * 179) % max(100, H_px - 340)
+                if 120 < sx < W_px - 120 and 290 < sy < H_px - 340:
+                    sx = 56 if k % 2 == 0 else W_px - 56
+                pulse = 0.45 + 0.55 * abs(math.sin(t * 2.6 + k * 1.1))
+                _draw_vector_sparkle(frame, sx, sy, 9.0 + 4.0 * pulse, (255, 232, 168), 0.72 * pulse)
 
-        # 3. Falling 3D Parallax Snowflakes (behind the photo card!)
+        # 3. Falling 3D Parallax Snowflakes (theme-tinted so light cream/tartan paper stays crisp!)
+        snow_pri = self.theme.get("snowPrimary", WHITE)
+        snow_sec = self.theme.get("snowSecondary", WHITE)
+        is_light_bg = bool(self.theme.get("textDark", False))
         for sf in self.snowflakes:
             sx = (sf["x0"] + math.sin(t * sf["sway_f"] + sf["phase"]) * sf["sway_a"]) % self.vid_w
             sy = (sf["y0"] + t * sf["vy"]) % self.vid_h
+            scol = snow_sec if (sf["phase"] > 3.14) else snow_pri
+            al_mult = 1.12 if is_light_bg else 1.0
             if sf["crystal"]:
-                _draw_vector_snowflake(frame, sx, sy, sf["size"], t * sf["rot_v"] + sf["phase"], WHITE, 1.5, sf["alpha"])
+                _draw_vector_snowflake(frame, sx, sy, sf["size"], t * sf["rot_v"] + sf["phase"], scol, 1.6 if is_light_bg else 1.5, min(0.95, sf["alpha"] * al_mult))
             else:
-                _draw_circle_aa(frame, sx, sy, sf["size"], WHITE, None, 1.0, sf["alpha"] * 0.85)
+                _draw_circle_aa(frame, sx, sy, sf["size"], scol, None, 1.0, min(0.90, sf["alpha"] * 0.88 * al_mult))
 
-        # 4. Top Festive Fairy-Light Garland (catenary wire + twinkling bulbs synced to 128 BPM)
-        wire_pts = [(u * self.vid_w, 46.0 + math.sin(u * math.pi) * 28.0) for u in np.linspace(0.0, 1.0, 28)]
-        _draw_polyline_aa(frame, wire_pts, self.theme["garlandWire"], 2.4, 0.78)
+        # 4. Lush Top Pine-Needle Garland + Big Glowing Vintage Fairy Bulbs + Swaying Bauble
+        _blend_rgba_onto_rgb(frame, self.pine_garland, 0, 0)
         for idx, b in enumerate(self.garland_bulbs):
-            tw = 0.55 + 0.45 * math.sin(t * 4.2 + b["phase"]) * (0.75 + 0.25 * beat_pulse)
-            glow = self.stamps.radial_glow(b["col"], 24)
-            _add_glow_onto_rgb(frame, glow, int(round(b["x"] - glow.shape[1] * 0.5)), int(round(b["y"] + 8 - glow.shape[0] * 0.5)), 0.75 * tw)
-            _draw_line_aa(frame, (b["x"], b["y"]), (b["x"], b["y"] + 6), self.theme["garlandWire"], 2.0, 0.85)
-            _draw_circle_aa(frame, b["x"], b["y"] + 8, 5.2, b["col"], WHITE, 1.0, 0.95)
+            tw = 0.58 + 0.42 * math.sin(t * 4.5 + b["phase"]) * (0.72 + 0.28 * beat_pulse)
+            glow = self.stamps.radial_glow(b["col"], 42)
+            _add_glow_onto_rgb(frame, glow, int(round(b["x"] - glow.shape[1] * 0.5)), int(round(b["y"] + 6 - glow.shape[0] * 0.5)), 0.95 * tw)
+            # Glossy teardrop vintage bulb
+            _draw_circle_aa(frame, b["x"], b["y"] + 6, 9.5, b["col"], WHITE, 1.3, 0.98)
+            _draw_circle_aa(frame, b["x"] - 3.0, b["y"] + 3.0, 2.8, WHITE, None, 1.0, 0.85)
+
+        # Swaying glossy ornament bauble hanging on gold thread from top-right pine swag
+        bx_anchor = int(round(self.vid_w * 0.91))
+        by_anchor = 62
+        sway_dx = math.sin(t * 1.45) * 8.0
+        bx_ball = bx_anchor + sway_dx
+        by_ball = 178
+        _draw_line_aa(frame, (bx_anchor, by_anchor), (bx_ball, by_ball - self.bauble_sticker.shape[0] * 0.38), GOLD_BRIGHT, 2.2, 0.90)
+        _blend_rgba_onto_rgb(frame, self.bauble_sticker, int(round(bx_ball - self.bauble_sticker.shape[1] * 0.5)), int(round(by_ball - self.bauble_sticker.shape[0] * 0.5)))
+
+        # 5. Bottom-Left Glossy Die-Cut Christmas Tree Sticker & Bottom-Right Gift Box + Candy Cane Sticker
+        if self.vid_h >= self.vid_w:
+            tree_y = self.vid_h - self.tree_sticker.shape[0] - 12
+            _blend_rgba_onto_rgb(frame, self.tree_sticker, 10, tree_y)
+            # Twinkling golden aura behind tree star topper
+            star_glow = self.stamps.radial_glow(GOLD_BRIGHT, 36)
+            _add_glow_onto_rgb(frame, star_glow, 10 + self.tree_sticker.shape[1] // 2 - star_glow.shape[1] // 2, tree_y + int(self.tree_sticker.shape[0] * 0.14) - star_glow.shape[0] // 2, 0.55 + 0.35 * beat_pulse)
+
+            gift_x = self.vid_w - self.gift_sticker.shape[1] - 10
+            gift_y = self.vid_h - self.gift_sticker.shape[0] - 14
+            _blend_rgba_onto_rgb(frame, self.gift_sticker, gift_x, gift_y)
 
     def _blend_shadow_borders(self, frame: np.ndarray) -> None:
         sh_arr, sh_pad = self.shadow_photo
@@ -1961,11 +2221,11 @@ class XmasGridPopRenderer:
         L, P, C, d = self.layout, self.layout["photo"], self.layout["card"], self.dpr
         mode, theme = self.cfg.get("mode", "xmas"), self.theme
 
-        # 1. Top Holiday Telemetry Bar
+        # 1. Top Holiday Telemetry Bar (sits cleanly between pine garland & crown bow)
         if self.artboard["vis"]:
             pct = int(round((self.done_count / float(len(self.tasks))) * 100)) if self.tasks else 0
             mm, ss = int(self.time // 60), self.time % 60.0
-            ty = max(RULER + 24.0, P["y"] - 46.0)
+            ty = max(RULER + 64.0, P["y"] - 56.0)
             p_bg = theme["pillBg"]
             p_fg = theme["pillFg"]
             pill = self.stamps.render_pill(
@@ -1994,7 +2254,9 @@ class XmasGridPopRenderer:
                     self._blend_shadow_borders(frame)
                 else:
                     b = self.artboard["draw"] or P
-                    _draw_rect_alpha(frame, int(round(b["x"] * d)), int(round(b["y"] * d)), int(round(b["w"] * d)), int(round(b["h"] * d)), (24, 18, 22), 0.45)
+                    draft_bg = self.theme.get("artboardDraftBg", (24, 18, 22))
+                    draft_al = float(self.theme.get("artboardDraftAlpha", 0.45))
+                    _draw_rect_alpha(frame, int(round(b["x"] * d)), int(round(b["y"] * d)), int(round(b["w"] * d)), int(round(b["h"] * d)), draft_bg, draft_al)
 
         # 3. Photo Reconstruction Stage
         if self.artboard["styled"]:
@@ -2049,8 +2311,9 @@ class XmasGridPopRenderer:
                     stage[y_top:sy_line, ox : ox + self.pw_px] = np.clip(gold_v * ramp + roi * (1.0 - ramp), 0.0, 255.0).astype(np.uint8)
                 _draw_line_aa(stage, (ox, sy_line), (ox + self.pw_px, sy_line), GOLD_BRIGHT, 1.6 * d, self.vector_scan["alpha"] * 0.85)
 
-            # Act 3 Tinsel Vector Contours (white / gold / holly red)
-            for ct in self.contours:
+            # Act 3 Tinsel Vector Contours + Twinkling Miniature Fairy-Light Anchor Bulbs!
+            bulb_cycle = [GOLD_BRIGHT, HOLLY_RED, WHITE, (72, 238, 168)]
+            for ct_i, ct in enumerate(self.contours):
                 if ct["placed"] < 1 or ct["fade"] <= 0.01:
                     continue
                 alpha_c = 0.98 if ct["edit"] else ct["fade"] * 0.92
@@ -2060,8 +2323,11 @@ class XmasGridPopRenderer:
                 if len(pts_sub) >= 2:
                     _draw_polyline_aa(stage, pts_sub, GOLD_BRIGHT if ct["edit"] else ct["color"], (1.8 if ct["edit"] else 1.35) * d, alpha_c)
                 if ct["edit"] or ct["fade"] > 0.55:
-                    for px, py in pts_sub[: ct["placed"]]:
-                        _draw_circle_aa(stage, px, py, (3.0 if ct["edit"] else 2.0) * d, WHITE, HOLLY_RED, 1.3 * d, alpha_c)
+                    for pt_i, (px, py) in enumerate(pts_sub[: ct["placed"]]):
+                        bcol = bulb_cycle[(ct_i + pt_i) % len(bulb_cycle)]
+                        fglow = self.stamps.radial_glow(bcol, 13)
+                        _add_glow_onto_rgb(stage, fglow, int(round(px - fglow.shape[1] * 0.5)), int(round(py - fglow.shape[0] * 0.5)), alpha_c * 0.85)
+                        _draw_circle_aa(stage, px, py, (3.2 if ct["edit"] else 2.4) * d, bcol, WHITE, 1.2 * d, alpha_c)
 
             # Festive Tracking Constellation Skeleton + Micro Pills
             if self.track_alpha > 0.02 and self.final_blend < 0.99 and len(self.analysis["trackNodes"]) >= 3:
@@ -2107,14 +2373,30 @@ class XmasGridPopRenderer:
                 poly_full = self._jagged_polygon_px(0.0)
                 frame[self.py_px : self.py_px + self.ph_px, self.px_px : self.px_px + self.pw_px] = stage[oy : oy + self.ph_px, ox : ox + self.pw_px]
 
-            # Festive Crisp Gold/Ink Border + Holiday Ornament Perimeter Baubles
+            # Festive Candy-Cane Frame Rim (Acts 1-4) -> Luxe Champagne-Gold Gallery Rim (Acts 5-6) + Snow Cap + Crown Bow + Holly Corner!
             if mode != "polaroid":
-                if self.final_blend > 0.95:
-                    b_col = (20, 22, 29) if theme["textDark"] else GOLD_BRIGHT
-                    _draw_polyline_aa(frame, poly_full, b_col, 1.8 * d, 0.85, closed=True)
+                if self.final_blend > 0.92:
+                    # Clean luxe double champagne-gold & frosted-white gallery border on pristine final photo
+                    _draw_rect_stroke(frame, self.px_px - 6, self.py_px - 6, self.pw_px + 12, self.ph_px + 12, GOLD_BRIGHT, 4, 0.95)
+                    _draw_rect_stroke(frame, self.px_px - 2, self.py_px - 2, self.pw_px + 4, self.ph_px + 4, WHITE, 2, 0.90)
                 else:
+                    # Crisp Candy-Cane Striped Rim fading gracefully into gold during Act 5 Clarity Scan
+                    cc_alpha = clamp(1.0 - ease_out(self.final_blend) * 1.1, 0.0, 1.0)
+                    if cc_alpha > 0.05:
+                        _blend_rgba_onto_rgb(frame, self.candycane_border, self.px_px - self.candycane_rim_px, self.py_px - self.candycane_rim_px, cc_alpha * 0.92)
                     b_col = (27, 28, 34) if theme["textDark"] else GOLD_BRIGHT
-                    _draw_polyline_aa(frame, poly_full, b_col, 1.8 * d, 0.92, closed=True)
+                    _draw_polyline_aa(frame, poly_full, b_col, 1.8 * d, 0.94, closed=True)
+
+                # Sculpted white snow frosting resting cleanly OUTSIDE the top edge of the photo frame
+                _blend_rgba_onto_rgb(frame, self.snow_cap, self.px_px - 10, self.py_px - self.snow_cap.shape[0] + 4, 0.95)
+
+                # Glossy Holly & Berries die-cut corner sprig on upper-left outer corner (zero face overlap)
+                _blend_rgba_onto_rgb(frame, self.holly_sprig, self.px_px - int(self.holly_sprig.shape[1] * 0.45), self.py_px - int(self.holly_sprig.shape[0] * 0.48))
+
+                # Big Crimson-Velvet & Gold Gift-Wrap Crown Bow perched cleanly on top snow edge (zero photo overlap)
+                bow_x = self.px_px + self.pw_px // 2 - self.crown_bow.shape[1] // 2
+                bow_y = self.py_px - int(self.crown_bow.shape[0] * 0.74)
+                _blend_rgba_onto_rgb(frame, self.crown_bow, bow_x, bow_y)
 
                 if overlay_keep > 0.01:
                     for nd in self.outer_nodes:
@@ -2259,6 +2541,15 @@ class XmasGridPopRenderer:
         for c in self.cursors:
             self._render_cursor(frame, c, show_names)
 
+        # 11. Subtle Foreground Margin Snowflakes for 3D Winter Cinema Depth (outer margins only)
+        t_fg = self.time
+        fg_pri = self.theme.get("snowPrimary", WHITE)
+        fg_sec = self.theme.get("snowSecondary", WHITE)
+        for idx_fg, sf in enumerate(self.fg_snow):
+            sx = (sf["x0"] + math.sin(t_fg * sf["sway_f"] + sf["phase"]) * sf["sway_a"]) % self.vid_w
+            sy = (sf["y0"] + t_fg * sf["vy"]) % self.vid_h
+            _draw_vector_snowflake(frame, sx, sy, sf["size"], t_fg * sf["rot_v"] + sf["phase"], fg_sec if (idx_fg % 3 == 0) else fg_pri, 1.8, 0.78)
+
         return frame
 
     def _render_rulers(self, frame: np.ndarray, hi_x: list[tuple[float, float]], hi_y: list[tuple[float, float]]) -> None:
@@ -2266,22 +2557,24 @@ class XmasGridPopRenderer:
         r_px = int(round(RULER * d))
         rb_r, rb_g, rb_b, rb_a = self.theme["rulerBg"]
         rb_col = (int(rb_r), int(rb_g), int(rb_b))
+        tick_col = self.theme.get("rulerTick", GOLD_BRIGHT)
+        txt_col = self.theme.get("rulerText", (255, 240, 200, 180))
         ty0, lx0 = int(round((t - 1.0) * r_px)), int(round((t - 1.0) * r_px))
         _draw_rect_alpha(frame, 0, ty0, self.vid_w, r_px, rb_col, rb_a)
         for rx, rw in hi_x:
             _draw_rect_alpha(frame, int(round(rx * d)), ty0, int(round(rw * d)), r_px, GOLD, 0.30)
         for x in range(0, int(self.W), 50):
             major = (x % 100 == 0)
-            _draw_line_aa(frame, (x * d, ty0 + int(round((12 if major else 15) * d))), (x * d, ty0 + r_px), GOLD_BRIGHT, 1.0, 0.32)
+            _draw_line_aa(frame, (x * d, ty0 + int(round((12 if major else 15) * d))), (x * d, ty0 + r_px), tick_col, 1.0, 0.42)
             if major and x >= RULER:
-                ts = self.stamps.render_text_stamp(str(x), (255, 240, 200, 180), "mono", int(round(8.0 * d)))
+                ts = self.stamps.render_text_stamp(str(x), txt_col, "mono", int(round(8.0 * d)))
                 _blend_rgba_onto_rgb(frame, ts, int(round((x + 3) * d)), ty0 + int(round(2 * d)))
         _draw_rect_alpha(frame, lx0, 0, r_px, self.vid_h, rb_col, rb_a)
         for ry, rh in hi_y:
             _draw_rect_alpha(frame, lx0, int(round(ry * d)), r_px, int(round(rh * d)), GOLD, 0.30)
         for y in range(0, int(self.H), 50):
             major = (y % 100 == 0)
-            _draw_line_aa(frame, (lx0 + int(round((12 if major else 15) * d)), y * d), (lx0 + r_px, y * d), GOLD_BRIGHT, 1.0, 0.32)
+            _draw_line_aa(frame, (lx0 + int(round((12 if major else 15) * d)), y * d), (lx0 + r_px, y * d), tick_col, 1.0, 0.42)
         _draw_rect_alpha(frame, 0, 0, r_px, r_px, rb_col, rb_a * t)
 
     def _render_cursor(self, frame: np.ndarray, c: dict[str, Any], show_names: bool) -> None:

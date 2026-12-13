@@ -4,7 +4,7 @@
 Pure local offline video & holiday audio renderer with zero external network calls:
 - Reads inline JSON via --config-json (or --config / --image shorthand)
 - Normalizes source photo orientation & resolution
-- Synthesizes deterministic 128 BPM Christmas Electro-Chime + Sleigh-Bell + Celesta WAV track
+- Bundles real commercial-safe CC BY 4.0 Christmas BGM tracks (Jingle Bells / Christmas Rap) + offline UI SFX option
 - Emits a 100% offline HyperFrames HTML/Canvas2D bundle (bundle/index.html + assets/)
 - Directly renders 60fps H.264 + AAC MP4 (outputs/final.mp4) and 6-frame QA sheet (work/qa_keyframes.png)
 """
@@ -41,10 +41,11 @@ if str(SCRIPT_DIR) not in sys.path:
 SKILL_ROOT = SCRIPT_DIR.parent
 ENGINE_JS = SKILL_ROOT / "assets" / "js" / "xmas-gridpop-engine.js"
 FONTS_DIR = SKILL_ROOT / "assets" / "fonts"
+AUDIO_DIR = SKILL_ROOT / "assets" / "audio"
 
 ALLOWED_MODES = {"xmas", "gridpop", "polaroid"}
-ALLOWED_THEMES = {"auto", "velvet", "pine", "frost", "cocoa"}
-ALLOWED_AUDIO = {"xmas", "electro", "sfx", "mute"}
+ALLOWED_THEMES = {"auto", "cream", "tartan", "bokeh", "midnight", "aurora", "velvet", "pine", "frost", "cocoa"}
+ALLOWED_AUDIO = {"xmas", "jingle", "trendy", "hiphop", "sfx", "mute"}
 ALLOWED_ASPECTS = {"auto", "9:16", "1:1", "16:9"}
 ALLOWED_DENSITIES = {"fast", "balanced", "cinema"}
 ALLOWED_RENDERERS = {"auto", "python", "hyperframes"}
@@ -429,10 +430,25 @@ def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dic
     vid_w, vid_h = resolve_canvas_size(cfg["aspect"], img_w, img_h)
 
     audio_rel = None
-    if cfg["audio"] != "mute":
+    audio_file_path: Path | None = None
+    audio_mode = cfg["audio"]
+    if audio_mode in ("xmas", "jingle", "trendy", "hiphop"):
+        src_bgm = AUDIO_DIR / ("xmas_trendy.mp3" if audio_mode in ("trendy", "hiphop") else "xmas_jingle.mp3")
+        if src_bgm.is_file():
+            dst_bgm = assets_dir / "audio.mp3"
+            shutil.copy2(src_bgm, dst_bgm)
+            audio_rel = "assets/audio.mp3"
+            audio_file_path = dst_bgm
+        else:
+            wav_path = assets_dir / "audio.wav"
+            synthesize_xmas_audio_wav(wav_path, "xmas", cfg["duration"], cfg["seed"])
+            audio_rel = "assets/audio.wav"
+            audio_file_path = wav_path
+    elif audio_mode == "sfx":
         wav_path = assets_dir / "audio.wav"
-        synthesize_xmas_audio_wav(wav_path, cfg["audio"], cfg["duration"], cfg["seed"])
+        synthesize_xmas_audio_wav(wav_path, "sfx", cfg["duration"], cfg["seed"])
         audio_rel = "assets/audio.wav"
+        audio_file_path = wav_path
 
     bundle_cfg = {
         "imageSrc": f"assets/{photo_name}",
@@ -505,7 +521,7 @@ def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dic
 
     return {
         "entry_html": index_path,
-        "audio_wav": (assets_dir / "audio.wav") if audio_rel else None,
+        "audio_wav": audio_file_path,
         "canvas": [vid_w, vid_h],
         "source_size": [img_w, img_h],
     }
@@ -580,7 +596,17 @@ def _render_mp4_with_python_engine(
         "-i", "-",
     ]
     if audio_wav is not None and audio_wav.is_file():
-        ff_cmd += ["-i", str(audio_wav), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+        fade_out_st = max(0.5, dur - 1.8)
+        ff_cmd += [
+            "-stream_loop", "-1",
+            "-i", str(audio_wav),
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-af", f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=1.8",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-shortest",
+        ]
     else:
         ff_cmd += ["-an"]
     ff_cmd += [
@@ -822,8 +848,8 @@ def main() -> None:
     parser.add_argument("--config", help="Path to JSON configuration file")
     parser.add_argument("--image", help="Input image path (shorthand alternative to --config-json)")
     parser.add_argument("--mode", default="xmas", help="xmas | polaroid")
-    parser.add_argument("--theme", default="auto", help="auto | velvet | pine | frost | cocoa")
-    parser.add_argument("--audio", default="xmas", help="xmas | sfx | mute")
+    parser.add_argument("--theme", default="auto", help="auto | cream | tartan | bokeh | midnight | aurora")
+    parser.add_argument("--audio", default="xmas", help="xmas | jingle | trendy | sfx | mute")
     parser.add_argument("--aspect", default="auto", help="auto | 9:16 | 1:1 | 16:9")
     parser.add_argument("--density", default="balanced", help="fast | balanced | cinema")
     parser.add_argument("--title", default="", help="Optional holiday lookbook title")
