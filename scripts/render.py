@@ -49,8 +49,9 @@ ALLOWED_AUDIO = {"xmas", "jingle", "trendy", "hiphop", "sfx", "mute"}
 ALLOWED_ASPECTS = {"auto", "9:16", "1:1", "16:9"}
 ALLOWED_DENSITIES = {"fast", "balanced", "cinema"}
 ALLOWED_RENDERERS = {"auto", "python", "hyperframes"}
+ALLOWED_MOTIONS = {"3d", "flat"}
 ALLOWED_TOP_KEYS = {
-    "source", "image", "mode", "theme", "audio", "aspect", "density",
+    "source", "image", "mode", "theme", "audio", "aspect", "density", "motion",
     "title", "subtitle", "fps", "duration", "hold_seconds", "speed",
     "seed", "show_names", "focal_point", "date_str", "renderer",
 }
@@ -568,7 +569,14 @@ def _render_mp4_with_python_engine(
     dur = float(cfg["duration"])
     total_frames = max(1, int(round(dur * fps)))
 
-    qa_times = [1.0, 3.6, 6.8, 11.8, 16.0, min(dur - 0.5, 18.7)]
+    qa_times = [
+        round(dur * 0.05, 1),
+        round(dur * 0.22, 1),
+        round(dur * 0.38, 1),
+        round(dur * 0.56, 1),
+        round(dur * 0.86, 1),
+        round(dur - 0.55, 1),
+    ]
     qa_indices = {min(total_frames - 1, max(0, int(round(qt * fps)))): qt for qt in qa_times}
     captured: list[tuple[float, str, "np.ndarray"]] = []
 
@@ -596,13 +604,13 @@ def _render_mp4_with_python_engine(
         "-i", "-",
     ]
     if audio_wav is not None and audio_wav.is_file():
-        fade_out_st = max(0.5, dur - 1.8)
+        fade_out_st = max(0.5, dur - 1.5)
         ff_cmd += [
             "-stream_loop", "-1",
             "-i", str(audio_wav),
             "-map", "0:v:0",
             "-map", "1:a:0",
-            "-af", f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=1.8",
+            "-af", f"afade=t=in:st=0:d=0.10,afade=t=out:st={fade_out_st:.2f}:d=1.5",
             "-c:a", "aac",
             "-b:a", "192k",
             "-shortest",
@@ -697,13 +705,22 @@ def validate_and_normalize_config(raw: dict, base_dir: Path) -> tuple[dict, Path
     if renderer not in ALLOWED_RENDERERS:
         raise RenderError("INVALID_CONFIG", f"Invalid renderer {renderer!r}; expected one of {sorted(ALLOWED_RENDERERS)}.")
 
+    motion = str(raw.get("motion", "3d")).strip().lower()
+    if motion not in ALLOWED_MOTIONS:
+        raise RenderError("INVALID_CONFIG", f"Invalid motion {motion!r}; expected one of {sorted(ALLOWED_MOTIONS)}.")
+
     fps = int(raw.get("fps", 60))
     if not (24 <= fps <= 60):
         raise RenderError("INVALID_CONFIG", f"fps must be 24..60, got {fps}.")
 
-    duration = float(raw.get("duration", 19.5))
-    if not (14.0 <= duration <= 24.0):
-        raise RenderError("INVALID_CONFIG", f"duration must be 14.0..24.0, got {duration}.")
+    duration = float(raw.get("duration", 16.0))
+    if not (13.0 <= duration <= 24.0):
+        raise RenderError("INVALID_CONFIG", f"duration must be 13.0..24.0, got {duration}.")
+
+    if raw.get("speed") is not None:
+        speed = float(raw["speed"])
+    else:
+        speed = 1.28 if abs(duration - 16.0) < 0.05 else round(17.1 / max(10.0, duration - 2.63), 3)
 
     focal_point = None
     if raw.get("focal_point") is not None:
@@ -717,12 +734,13 @@ def validate_and_normalize_config(raw: dict, base_dir: Path) -> tuple[dict, Path
         "audio": audio,
         "aspect": aspect,
         "density": density,
+        "motion": motion,
         "title": str(raw.get("title", "") or "").strip()[:40],
         "subtitle": str(raw.get("subtitle", "") or "").strip()[:60],
         "fps": fps,
         "duration": duration,
-        "hold_seconds": float(raw.get("hold_seconds", 1.8)),
-        "speed": float(raw.get("speed", 1.0)),
+        "hold_seconds": float(raw.get("hold_seconds", 2.0)),
+        "speed": speed,
         "seed": int(raw.get("seed", 20261225)),
         "show_names": bool(raw.get("show_names", True)),
         "date_str": str(raw.get("date_str", "") or "").strip() or datetime.now().strftime("%Y.12.25"),
@@ -855,7 +873,8 @@ def main() -> None:
     parser.add_argument("--title", default="", help="Optional holiday lookbook title")
     parser.add_argument("--subtitle", default="", help="Optional holiday subtitle")
     parser.add_argument("--fps", type=int, default=60, help="Output fps (24-60)")
-    parser.add_argument("--duration", type=float, default=19.5, help="Output duration in seconds")
+    parser.add_argument("--duration", type=float, default=16.0, help="Output duration in seconds (default 16.0s = 6 bars @ 90 BPM)")
+    parser.add_argument("--motion", default="3d", help="3d | flat")
     parser.add_argument("--renderer", default="auto", help="auto | python | hyperframes")
     args = parser.parse_args()
 
@@ -888,6 +907,7 @@ def main() -> None:
                 "subtitle": args.subtitle,
                 "fps": args.fps,
                 "duration": args.duration,
+                "motion": args.motion,
                 "renderer": args.renderer,
             }
             base_dir = Path.cwd()

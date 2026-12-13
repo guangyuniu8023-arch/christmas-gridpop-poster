@@ -245,6 +245,115 @@ def ease_in_out(t: float) -> float:
     return 1.0 - (u * u * u) / 2.0
 
 
+def smoothstep(t: float) -> float:
+    t = clamp(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+BEAT_PERIOD_90 = 2.0 / 3.0   # Exact 90.0 BPM downbeat period of bundled studio tracks
+BEAT_OFFSET_90 = 0.03
+
+
+def real_beat_pulse(t: float, decay: float = 0.14) -> float:
+    if t < BEAT_OFFSET_90:
+        return 0.0
+    phase = (t - BEAT_OFFSET_90) % BEAT_PERIOD_90
+    return math.exp(-phase / decay)
+
+
+def _compute_3d_homography(
+    w: int,
+    h: int,
+    yaw_deg: float,
+    pitch_deg: float,
+    roll_deg: float,
+    scale: float,
+    tx: float = 0.0,
+    ty: float = 0.0,
+    focal_mult: float = 1.60,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute true 3D perspective projection quad for a floating poster desk plane."""
+    f = max(w, h) * focal_mult
+    cx, cy = w * 0.5, h * 0.5
+    ry, rx, rz = math.radians(yaw_deg), math.radians(pitch_deg), math.radians(roll_deg)
+    Ry = np.array([[math.cos(ry), 0.0, math.sin(ry)], [0.0, 1.0, 0.0], [-math.sin(ry), 0.0, math.cos(ry)]], dtype=np.float64)
+    Rx = np.array([[1.0, 0.0, 0.0], [0.0, math.cos(rx), -math.sin(rx)], [0.0, math.sin(rx), math.cos(rx)]], dtype=np.float64)
+    Rz = np.array([[math.cos(rz), -math.sin(rz), 0.0], [math.sin(rz), math.cos(rz), 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    R = Rz @ Rx @ Ry
+    src = np.array([[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], dtype=np.float32)
+    dst = np.zeros((4, 2), dtype=np.float32)
+    for i, (px, py) in enumerate(src):
+        p3 = np.array([(px - cx) * scale, (py - cy) * scale, 0.0], dtype=np.float64)
+        q = R @ p3
+        z = f + q[2]
+        dst[i, 0] = cx + tx + (q[0] * f) / max(120.0, z)
+        dst[i, 1] = cy + ty + (q[1] * f) / max(120.0, z)
+    return src, dst
+
+
+def _warp_perspective_safe(frame: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    h, w = frame.shape[:2]
+    if HAS_CV2:
+        H_mat = cv2.getPerspectiveTransform(src, dst)
+        return cv2.warpPerspective(frame, H_mat, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    # Pure Pillow fallback when OpenCV is absent (solve inverse projective coefficients dst -> src)
+    A = []
+    B = []
+    for (sx, sy), (dx, dy) in zip(src, dst):
+        A.append([dx, dy, 1.0, 0.0, 0.0, 0.0, -sx * dx, -sx * dy])
+        A.append([0.0, 0.0, 0.0, dx, dy, 1.0, -sy * dx, -sy * dy])
+        B.extend([sx, sy])
+    coeffs = np.linalg.solve(np.array(A, dtype=np.float64), np.array(B, dtype=np.float64)).tolist()
+    pil = Image.fromarray(frame, mode="RGB").transform((w, h), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
+    return np.asarray(pil, dtype=np.uint8)
+
+
+def _apply_camera_zoom(frame: np.ndarray, zoom: float, cx_norm: float, cy_norm: float) -> np.ndarray:
+    if abs(zoom - 1.0) < 1e-4:
+        return frame
+    h, w = frame.shape[:2]
+    half_w = 0.5 / max(1.0, zoom)
+    half_h = 0.5 / max(1.0, zoom)
+    cx = clamp(cx_norm, half_w, 1.0 - half_w) * w
+    cy = clamp(cy_norm, half_h, 1.0 - half_h) * h
+    if HAS_CV2:
+        M = cv2.getRotationMatrix2D((cx, cy), 0.0, zoom)
+        M[0, 2] += (w * 0.5) - cx
+        M[1, 2] += (h * 0.5) - cy
+        return cv2.warpAffine(frame, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    cw, ch = w / zoom, h / zoom
+    x0, y0 = clamp(cx - cw * 0.5, 0.0, w - cw), clamp(cy - ch * 0.5, 0.0, h - ch)
+    pil = Image.fromarray(frame, mode="RGB").crop((x0, y0, x0 + cw, y0 + ch)).resize((w, h), Image.Resampling.BILINEAR)
+    return np.asarray(pil, dtype=np.uint8)
+
+
+def _draw_glossy_sheen(frame: np.ndarray, px: int, py: int, pw: int, ph: int, prog: float) -> None:
+    if prog <= 0.0 or prog >= 1.0:
+        return
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, px), max(0, py)
+    x1, y1 = min(w, px + pw), min(h, py + ph)
+    if x1 <= x0 or y1 <= y0:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    u = (xx - px) / float(max(1, pw))
+    v = (yy - py) / float(max(1, ph))
+    diag = u * 0.72 + v * 0.28
+    center = -0.25 + prog * 1.50
+    band = np.exp(-((diag - center) / 0.085) ** 2).astype(np.float32) * 0.34 * math.sin(prog * math.pi)
+    roi = frame[y0:y1, x0:x1].astype(np.float32)
+    sheen = np.array([255.0, 250.0, 236.0], dtype=np.float32)
+    frame[y0:y1, x0:x1] = np.clip(roi + (sheen - roi) * band[:, :, None], 0.0, 255.0).astype(np.uint8)
+
+
+def _apply_warm_flash(frame: np.ndarray, intensity: float) -> None:
+    if intensity <= 0.004:
+        return
+    a = clamp(intensity, 0.0, 0.65)
+    tint = np.array([255.0, 246.0, 224.0], dtype=np.float32)
+    frame[:, :, :] = np.clip(frame.astype(np.float32) * (1.0 - a) + tint * a, 0.0, 255.0).astype(np.uint8)
+
+
 def rgb_to_hex(r: float, g: float, b: float) -> str:
     ri = int(clamp(round(r), 0, 255))
     gi = int(clamp(round(g), 0, 255))
@@ -1273,7 +1382,7 @@ class XmasGridPopRenderer:
         is_polaroid = mode == "polaroid"
         is_tall = H > W * 1.2
 
-        pad_top = RULER + (116.0 if is_tall else 86.0)
+        pad_top = RULER + (126.0 if is_tall else 94.0)
         pad_bottom = (144.0 if is_tall else 96.0) + (48.0 if is_polaroid else 0.0)
         pad_side = RULER + max(36.0, min(82.0, W * 0.085))
         avail_w = max(160.0, W - pad_side * 2.0)
@@ -1285,7 +1394,7 @@ class XmasGridPopRenderer:
             pw = avail_w
             ph = pw / img_aspect
 
-        px, py = round((W - pw) / 2.0), round(pad_top + (avail_h - ph) * 0.42)
+        px, py = round((W - pw) / 2.0), round(pad_top + (avail_h - ph) * 0.45)
         pw, ph = round(pw), round(ph)
         card_pad_x = round(max(15.0, pw * 0.044)) if is_polaroid else 0
         card_pad_top = round(max(15.0, pw * 0.044)) if is_polaroid else 0
@@ -1352,14 +1461,38 @@ class XmasGridPopRenderer:
         self.garland_bulbs = [{"x": bx, "y": by, "col": bcol, "phase": idx * 0.78} for idx, (bx, by, bcol) in enumerate(raw_bulbs)]
 
         scale_ref = min(self.vid_w, self.vid_h) / 1080.0
-        self.tree_sticker = xst.build_christmas_tree_sticker(int(round(230 * scale_ref)))
-        self.gift_sticker = xst.build_gift_and_candycane_sticker(int(round(192 * scale_ref)))
+        self.tree_sticker = xst.build_christmas_tree_sticker(int(round(198 * scale_ref)))
+        self.gift_sticker = xst.build_gift_and_candycane_sticker(int(round(172 * scale_ref)))
         self.crown_bow = xst.build_frame_crown_bow(int(round(188 * scale_ref)))
         self.holly_sprig = xst.build_holly_sprig_sticker(int(round(124 * scale_ref)))
         self.bauble_sticker = xst.build_hanging_ornament_bauble(int(round(78 * scale_ref)))
         self.candycane_rim_px = 12
         self.candycane_border = xst.build_candycane_frame_border(self.pw_px, self.ph_px, self.candycane_rim_px)
         self.snow_cap = xst.build_snow_frosting_cap(self.pw_px)
+
+        # Deterministic 3D metallic holiday confetti ribbons erupting from outer perimeter on climax beat drop
+        conf_colors = [(248, 206, 84), (255, 234, 150), (224, 42, 56), (22, 146, 102), (255, 250, 240), (114, 188, 224)]
+        self.confetti: list[dict[str, Any]] = []
+        for i in range(84):
+            on_left = (i % 2 == 0)
+            origin_x = self.vid_w * (r_atmo.rand(0.06, 0.28) if on_left else r_atmo.rand(0.72, 0.94))
+            origin_y = self.vid_h * r_atmo.rand(0.18, 0.62)
+            out_dir = -1.0 if on_left else 1.0
+            vx = out_dir * r_atmo.rand(180.0, 620.0) * scale_ref
+            vy = -r_atmo.rand(260.0, 740.0) * scale_ref
+            self.confetti.append({
+                "x0": origin_x, "y0": origin_y, "vx": vx, "vy": vy,
+                "g": r_atmo.rand(440.0, 700.0) * scale_ref,
+                "drag": r_atmo.rand(1.2, 2.3),
+                "rot0": r_atmo.rand(0.0, math.tau),
+                "rot_v": r_atmo.rand(-9.0, 9.0),
+                "flip_v": r_atmo.rand(5.0, 12.5),
+                "phase": r_atmo.rand(0.0, math.tau),
+                "w": r_atmo.rand(10.0, 21.0) * scale_ref,
+                "h": r_atmo.rand(6.0, 13.0) * scale_ref,
+                "col": conf_colors[i % len(conf_colors)],
+                "sway": r_atmo.rand(18.0, 44.0) * scale_ref,
+            })
 
     def _build_stage_mask(self, poly_full: list[tuple[float, float]]) -> np.ndarray:
         sh, sw = self.stage_sy1 - self.stage_sy0, self.stage_sx1 - self.stage_sx0
@@ -1544,16 +1677,17 @@ class XmasGridPopRenderer:
         sub_text = self.cfg.get("subtitle") or f"{A['iw']}×{A['ih']} · NOEL EDITION · {date_str}"
         is_pol = mode == "polaroid"
         dark_text = is_pol or bool(self.theme["textDark"])
+        sz_scale = min(1.0, self.W / 500.0)
         cap_main = {
-            "role": "capMain", "x": P["x"] + (2.0 if is_pol else 0.0), "y": P["y"] + P["h"] + (28.0 if is_pol else 26.0),
+            "role": "capMain", "x": P["x"] + (2.0 if is_pol else 0.0), "y": P["y"] + P["h"] + (26.0 if is_pol else 19.0),
             "text": title_text, "shown": 0, "editing": False, "vis": False, "done": False,
-            "family": "sans", "size": 15 if is_pol else 13.5,
+            "family": "sans", "size": (15.0 if is_pol else 13.5) * sz_scale,
             "color": (20, 22, 29, 255) if dark_text else (255, 246, 224, 255),
         }
         cap_sub = {
-            "role": "capSub", "x": P["x"] + (2.0 if is_pol else 0.0), "y": P["y"] + P["h"] + (49.0 if is_pol else 44.0),
+            "role": "capSub", "x": P["x"] + (2.0 if is_pol else 0.0), "y": P["y"] + P["h"] + (46.0 if is_pol else 37.0),
             "text": sub_text, "shown": 0, "editing": False, "vis": False, "done": False,
-            "family": "mono", "size": 9.5,
+            "family": "mono", "size": 9.5 * sz_scale,
             "color": (20, 22, 29, 184) if dark_text else (255, 226, 162, 210),
         }
         self.texts = [cap_main, cap_sub]
@@ -2101,10 +2235,9 @@ class XmasGridPopRenderer:
             for jx, jy in self.analysis["jagged"]
         ]
 
-    def _render_perspective_grid_and_holiday_bg(self, frame: np.ndarray) -> None:
+    def _render_bg_layer(self, frame: np.ndarray) -> None:
         # 1. Soft drifting fairy-light bokeh orbs (gently toned on light cream/tartan paper)
         t = self.time
-        beat_pulse = 0.5 + 0.5 * math.sin(t * (128.0 / 60.0) * math.pi)
         style = self.theme.get("bgStyle", "cream")
         b_scale = float(self.theme.get("bokehScale", 0.35))
         for orb in self.bokeh_orbs:
@@ -2146,7 +2279,6 @@ class XmasGridPopRenderer:
                     cv2.line(frame, (k + shift, 0), (k + shift + H_px, H_px), col, 1, cv2.LINE_AA)
                     cv2.line(frame, (k - shift, H_px), (k - shift + H_px, 0), col, 1, cv2.LINE_AA)
         elif style == "bokeh":
-            # Twinkling golden window stars in perimeter margins
             for k in range(10):
                 sx = 88 + (k * 103) % max(100, W_px - 176)
                 sy = 180 + (k * 179) % max(100, H_px - 340)
@@ -2169,36 +2301,84 @@ class XmasGridPopRenderer:
             else:
                 _draw_circle_aa(frame, sx, sy, sf["size"], scol, None, 1.0, min(0.90, sf["alpha"] * 0.88 * al_mult))
 
-        # 4. Lush Top Pine-Needle Garland + Big Glowing Vintage Fairy Bulbs + Swaying Bauble
-        _blend_rgba_onto_rgb(frame, self.pine_garland, 0, 0)
-        for idx, b in enumerate(self.garland_bulbs):
-            tw = 0.58 + 0.42 * math.sin(t * 4.5 + b["phase"]) * (0.72 + 0.28 * beat_pulse)
-            glow = self.stamps.radial_glow(b["col"], 42)
-            _add_glow_onto_rgb(frame, glow, int(round(b["x"] - glow.shape[1] * 0.5)), int(round(b["y"] + 6 - glow.shape[0] * 0.5)), 0.95 * tw)
-            # Glossy teardrop vintage bulb
-            _draw_circle_aa(frame, b["x"], b["y"] + 6, 9.5, b["col"], WHITE, 1.3, 0.98)
-            _draw_circle_aa(frame, b["x"] - 3.0, b["y"] + 3.0, 2.8, WHITE, None, 1.0, 0.85)
+    def _render_fg_holiday_decor(self, frame: np.ndarray, fg_dx: int = 0, fg_dy: int = 0, yaw_deg: float = 0.0) -> None:
+        """Render Foreground Parallax Layer: top pine garland, glowing bulbs, swaying bauble, corner stickers & margin snow."""
+        t = self.time
+        scale_ref = min(self.vid_w, self.vid_h) / 1080.0
+        beat_pulse = real_beat_pulse(t, decay=0.18)
+        top_y = max(-int(round(10 * scale_ref)), fg_dy // 2)
 
-        # Swaying glossy ornament bauble hanging on gold thread from top-right pine swag
-        bx_anchor = int(round(self.vid_w * 0.91))
-        by_anchor = 62
-        sway_dx = math.sin(t * 1.45) * 8.0
+        _blend_rgba_onto_rgb(frame, self.pine_garland, fg_dx, top_y)
+        glow_r = max(24, int(round(42 * scale_ref)))
+        bulb_r = 9.5 * scale_ref
+        for b in self.garland_bulbs:
+            tw = 0.56 + 0.44 * math.sin(t * 4.5 + b["phase"]) * (0.68 + 0.32 * beat_pulse)
+            glow = self.stamps.radial_glow(b["col"], glow_r)
+            gx, gy = b["x"] + fg_dx, b["y"] + 6.0 * scale_ref + top_y
+            _add_glow_onto_rgb(frame, glow, int(round(gx - glow.shape[1] * 0.5)), int(round(gy - glow.shape[0] * 0.5)), 0.94 * tw)
+            _draw_circle_aa(frame, gx, gy, bulb_r, b["col"], WHITE, 1.3 * scale_ref, 0.98)
+            _draw_circle_aa(frame, gx - 3.0 * scale_ref, gy - 3.0 * scale_ref, 2.8 * scale_ref, WHITE, None, 1.0, 0.85)
+
+        bx_anchor = int(round(self.vid_w * 0.91)) + fg_dx
+        by_anchor = int(round(62 * scale_ref)) + top_y
+        sway_dx = math.sin(t * 1.55) * 9.0 * scale_ref + yaw_deg * 1.1 * scale_ref
         bx_ball = bx_anchor + sway_dx
-        by_ball = 178
-        _draw_line_aa(frame, (bx_anchor, by_anchor), (bx_ball, by_ball - self.bauble_sticker.shape[0] * 0.38), GOLD_BRIGHT, 2.2, 0.90)
+        by_ball = int(round(178 * scale_ref)) + fg_dy // 2
+        _draw_line_aa(frame, (bx_anchor, by_anchor), (bx_ball, by_ball - self.bauble_sticker.shape[0] * 0.38), GOLD_BRIGHT, 2.2 * scale_ref, 0.90)
         _blend_rgba_onto_rgb(frame, self.bauble_sticker, int(round(bx_ball - self.bauble_sticker.shape[1] * 0.5)), int(round(by_ball - self.bauble_sticker.shape[0] * 0.5)))
 
-        # 5. Bottom-Left Glossy Die-Cut Christmas Tree Sticker & Bottom-Right Gift Box + Candy Cane Sticker
         if self.vid_h >= self.vid_w:
-            tree_y = self.vid_h - self.tree_sticker.shape[0] - 12
-            _blend_rgba_onto_rgb(frame, self.tree_sticker, 10, tree_y)
-            # Twinkling golden aura behind tree star topper
-            star_glow = self.stamps.radial_glow(GOLD_BRIGHT, 36)
-            _add_glow_onto_rgb(frame, star_glow, 10 + self.tree_sticker.shape[1] // 2 - star_glow.shape[1] // 2, tree_y + int(self.tree_sticker.shape[0] * 0.14) - star_glow.shape[0] // 2, 0.55 + 0.35 * beat_pulse)
+            tree_y = self.vid_h - self.tree_sticker.shape[0] - int(round(12 * scale_ref)) + fg_dy // 2
+            tree_x = int(round(10 * scale_ref)) + fg_dx
+            _blend_rgba_onto_rgb(frame, self.tree_sticker, tree_x, tree_y)
+            star_glow = self.stamps.radial_glow(GOLD_BRIGHT, max(22, int(round(36 * scale_ref))))
+            _add_glow_onto_rgb(frame, star_glow, tree_x + self.tree_sticker.shape[1] // 2 - star_glow.shape[1] // 2, tree_y + int(self.tree_sticker.shape[0] * 0.14) - star_glow.shape[0] // 2, 0.55 + 0.38 * beat_pulse)
 
-            gift_x = self.vid_w - self.gift_sticker.shape[1] - 10
-            gift_y = self.vid_h - self.gift_sticker.shape[0] - 14
+            gift_x = self.vid_w - self.gift_sticker.shape[1] - int(round(10 * scale_ref)) + fg_dx
+            gift_y = self.vid_h - self.gift_sticker.shape[0] - int(round(14 * scale_ref)) + fg_dy // 2
             _blend_rgba_onto_rgb(frame, self.gift_sticker, gift_x, gift_y)
+
+        fg_pri = self.theme.get("snowPrimary", WHITE)
+        fg_sec = self.theme.get("snowSecondary", WHITE)
+        for idx_fg, sf in enumerate(self.fg_snow):
+            sx = (sf["x0"] + math.sin(t * sf["sway_f"] + sf["phase"]) * sf["sway_a"] + fg_dx * 1.15) % self.vid_w
+            sy = (sf["y0"] + t * sf["vy"] + fg_dy * 0.6) % self.vid_h
+            _draw_vector_snowflake(frame, sx, sy, sf["size"], t * sf["rot_v"] + sf["phase"], fg_sec if (idx_fg % 3 == 0) else fg_pri, 1.8, 0.78)
+
+    def _draw_confetti_burst(self, frame: np.ndarray, dt_burst: float) -> None:
+        if dt_burst <= 0.0:
+            return
+        # Cleanly fade out confetti before the final ~0.85s hold so ending frame is 100% unobstructed!
+        fade = clamp(1.0 - max(0.0, dt_burst - 1.15) / 0.65, 0.0, 1.0)
+        if fade <= 0.02:
+            return
+        h, w = frame.shape[:2]
+        for p in self.confetti:
+            drag_int = (1.0 - math.exp(-p["drag"] * dt_burst)) / p["drag"]
+            x = p["x0"] + p["vx"] * drag_int + math.sin(dt_burst * 4.5 + p["phase"]) * p["sway"] * min(1.0, dt_burst * 0.8)
+            y = p["y0"] + p["vy"] * drag_int + 0.5 * p["g"] * (dt_burst ** 1.72)
+            if x < -32 or x > w + 32 or y < -32 or y > h + 32:
+                continue
+            rot = p["rot0"] + p["rot_v"] * dt_burst
+            flip = abs(math.cos(p["flip_v"] * dt_burst + p["phase"]))
+            rw = p["w"] * 0.5
+            rh = max(1.8, p["h"] * 0.5 * (0.24 + 0.76 * flip))
+            ca, sa = math.cos(rot), math.sin(rot)
+            glint = 0.78 + 0.34 * flip
+            col = tuple(int(clamp(c * glint, 0, 255)) for c in p["col"])
+            if HAS_CV2:
+                pts = np.array([[int(round(x + dx * ca - dy * sa)), int(round(y + dx * sa + dy * ca))] for dx, dy in ((-rw, -rh), (rw, -rh), (rw, rh), (-rw, rh))], dtype=np.int32)
+                if fade >= 0.96:
+                    cv2.fillConvexPoly(frame, pts, col, cv2.LINE_AA)
+                else:
+                    x0, y0 = max(0, int(pts[:, 0].min()) - 1), max(0, int(pts[:, 1].min()) - 1)
+                    x1, y1 = min(w, int(pts[:, 0].max()) + 2), min(h, int(pts[:, 1].max()) + 2)
+                    if x1 > x0 and y1 > y0:
+                        patch = frame[y0:y1, x0:x1].copy()
+                        cv2.fillConvexPoly(patch, pts - np.array([[x0, y0]], dtype=np.int32), col, cv2.LINE_AA)
+                        frame[y0:y1, x0:x1] = cv2.addWeighted(patch, fade, frame[y0:y1, x0:x1], 1.0 - fade, 0)
+            else:
+                _draw_circle_aa(frame, x, y, max(2.0, rw * 0.65), col, None, 1.0, fade)
 
     def _blend_shadow_borders(self, frame: np.ndarray) -> None:
         sh_arr, sh_pad = self.shadow_photo
@@ -2216,16 +2396,19 @@ class XmasGridPopRenderer:
 
     def render_frame(self) -> np.ndarray:
         frame = self.bg_gradient.copy()
-        self._render_perspective_grid_and_holiday_bg(frame)
+        motion_mode = str(self.cfg.get("motion", "3d") or "3d").strip().lower()
+        self._render_bg_layer(frame)
+        if motion_mode == "flat":
+            self._render_fg_holiday_decor(frame, 0, 0, 0.0)
 
         L, P, C, d = self.layout, self.layout["photo"], self.layout["card"], self.dpr
         mode, theme = self.cfg.get("mode", "xmas"), self.theme
 
-        # 1. Top Holiday Telemetry Bar (sits cleanly between pine garland & crown bow)
+        # 1. Top Holiday Telemetry Bar (sits cleanly below pine garland with generous 3D tilt margin)
         if self.artboard["vis"]:
             pct = int(round((self.done_count / float(len(self.tasks))) * 100)) if self.tasks else 0
             mm, ss = int(self.time // 60), self.time % 60.0
-            ty = max(RULER + 64.0, P["y"] - 56.0)
+            ty = max(RULER + 74.0, P["y"] - 54.0)
             p_bg = theme["pillBg"]
             p_fg = theme["pillFg"]
             pill = self.stamps.render_pill(
@@ -2541,15 +2724,79 @@ class XmasGridPopRenderer:
         for c in self.cursors:
             self._render_cursor(frame, c, show_names)
 
-        # 11. Subtle Foreground Margin Snowflakes for 3D Winter Cinema Depth (outer margins only)
-        t_fg = self.time
-        fg_pri = self.theme.get("snowPrimary", WHITE)
-        fg_sec = self.theme.get("snowSecondary", WHITE)
-        for idx_fg, sf in enumerate(self.fg_snow):
-            sx = (sf["x0"] + math.sin(t_fg * sf["sway_f"] + sf["phase"]) * sf["sway_a"]) % self.vid_w
-            sy = (sf["y0"] + t_fg * sf["vy"]) % self.vid_h
-            _draw_vector_snowflake(frame, sx, sy, sf["size"], t_fg * sf["rot_v"] + sf["phase"], fg_sec if (idx_fg % 3 == 0) else fg_pri, 1.8, 0.78)
+        # 11. 3D Pop-Up Card Perspective Stage + Foreground Parallax + Mid Macro Push-In + Climax Beat-Drop Confetti!
+        if motion_mode == "flat":
+            return frame
 
+        t = self.time
+        spd = max(0.5, float(self.cfg.get("speed", 1.28)))
+        dur_cfg = float(self.cfg.get("duration", 16.0))
+        climax_t = min(dur_cfg - 1.6, 17.1 / spd)
+        # Snap climax_t to exact 90-BPM Bar 6 downbeat (13.37s) when near default 16s / 1.28x timing
+        if abs(climax_t - 13.37) < 0.35:
+            climax_t = 13.37
+
+        bp = real_beat_pulse(t, decay=0.14)
+        scale_ref = min(self.vid_w, self.vid_h) / 1080.0
+
+        # A. 3D Perspective Card Flip-Slam Hook -> Continuous Gimbal Parallax -> Climax Spring Pop
+        if t < 0.85:
+            p = t / 0.85
+            env = math.exp(-p * 5.4)
+            yaw = -21.0 * env * math.cos(p * math.pi * 1.8)
+            pitch = 10.5 * env * math.cos(p * math.pi * 1.5)
+            roll = -5.2 * env * math.cos(p * math.pi * 1.5)
+            card_sc = 1.045 + env * 0.28 * math.cos(p * math.pi * 2.0)
+        else:
+            yaw = 6.6 * math.sin((t - 0.85) * 1.15)
+            pitch = 3.5 * math.cos((t - 0.85) * 0.90)
+            roll = 1.5 * math.sin((t - 0.85) * 0.78)
+            card_sc = 1.045 + bp * 0.026
+            if t >= climax_t:
+                dt_c = t - climax_t
+                env_c = math.exp(-dt_c * 4.8)
+                card_sc += env_c * 0.088 * math.cos(dt_c * math.pi * 1.9)
+                damp = 0.28 + 0.72 * math.exp(-dt_c * 1.05)
+                yaw *= damp
+                pitch *= damp
+                roll *= damp
+
+        safe_sc = max(card_sc, 1.045 + abs(yaw) * 0.0074 + abs(pitch) * 0.0078 + abs(roll) * 0.013)
+        ty_3d = 6.0 * scale_ref  # Keeps top status pill & bottom subtitle comfortably clear during 3D tilt!
+        src_q, dst_q = _compute_3d_homography(self.vid_w, self.vid_h, yaw, pitch, roll, safe_sc, tx=0.0, ty=ty_3d, focal_mult=1.58)
+        frame = _warp_perspective_safe(frame, src_q, dst_q)
+
+        # B. Layer 2 Foreground Parallax Decor (Pine Garland, Swaying Bauble, Tree & Gift Stickers, Outer Snow)
+        fg_dx = int(round(yaw * 2.3 * scale_ref))
+        fg_dy = int(round(pitch * 1.6 * scale_ref))
+        self._render_fg_holiday_decor(frame, fg_dx, fg_dy, yaw)
+
+        # C. Climax Beat Drop: Glossy Specular Card Sheen + Perimeter 3D Metallic Confetti + Warm Golden Flash
+        flash = bp * 0.020
+        if t >= climax_t:
+            dt_c = t - climax_t
+            _draw_glossy_sheen(frame, self.px_px, self.py_px, self.pw_px, self.ph_px, dt_c / 1.15)
+            self._draw_confetti_burst(frame, dt_c)
+            if dt_c < 0.24:
+                flash = max(flash, 0.36 * (1.0 - dt_c / 0.24))
+
+        # D. Mid-Section Silky Cinema Macro Push-In toward Subject Focal Point (Act 4A -> 4B Surge)
+        t_in0, t_in1, t_hold, t_out1 = climax_t * 0.50, climax_t * 0.65, climax_t * 0.73, climax_t * 0.85
+        if t_in0 <= t <= t_out1:
+            if t < t_in1:
+                e_m = ease_in_out((t - t_in0) / max(0.05, t_in1 - t_in0))
+            elif t < t_hold:
+                e_m = 1.0
+            else:
+                e_m = 1.0 - ease_in_out((t - t_hold) / max(0.05, t_out1 - t_hold))
+            z_mid = 1.0 + 0.44 * e_m
+            face_nx = (P["x"] + self.analysis["focal"]["nx"] * P["w"]) / self.W
+            face_ny = (P["y"] + self.analysis["focal"]["ny"] * P["h"]) / self.H
+            cx_m = 0.5 + (face_nx - 0.5) * 0.72 * e_m
+            cy_m = 0.5 + (face_ny - 0.5) * 0.65 * e_m
+            frame = _apply_camera_zoom(frame, z_mid, cx_m, cy_m)
+
+        _apply_warm_flash(frame, flash)
         return frame
 
     def _render_rulers(self, frame: np.ndarray, hi_x: list[tuple[float, float]], hi_y: list[tuple[float, float]]) -> None:
