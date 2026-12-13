@@ -1191,7 +1191,7 @@ class XmasGridPopRenderer:
         self.photo_px = np.asarray(self.src_img.resize((self.pw_px, self.ph_px), Image.Resampling.LANCZOS), dtype=np.uint8)
         self.reveal_buf = np.zeros((self.ph_px, self.pw_px, 3), dtype=np.uint8)
         self.reveal_mask = np.zeros((self.ph_px, self.pw_px), dtype=bool)
-        self.shadow_photo = self._build_drop_shadow(self.pw_px, self.ph_px, 34, 15, 0.40)
+        self.shadow_photo = self._build_drop_shadow(self.pw_px, self.ph_px, 38, 18, 0.46)
 
         self.stage_margin = int(round(max(self.pw_px, self.ph_px) * 0.025)) + 6
         self.stage_sx0 = max(0, self.px_px - self.stage_margin)
@@ -1224,59 +1224,66 @@ class XmasGridPopRenderer:
         v = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
 
         if style == "cream":
-            # Warm Scandinavian handmade editorial art-paper + subtle grain + minimalist sage dot-matrix & double frame
-            a = np.array([253.0, 247.0, 236.0], dtype=np.float32)
-            b = np.array([239.0, 226.0, 203.0], dtype=np.float32)
+            # Warm Scandinavian handmade editorial art-paper + crisp architectural blueprint grid, '+' ticks & gold stars
+            a = np.array([254.0, 248.0, 238.0], dtype=np.float32)
+            b = np.array([240.0, 227.0, 204.0], dtype=np.float32)
             d = np.sqrt(((u - 0.5) * 1.15) ** 2 + ((v - 0.46) * 1.15) ** 2)
             t = np.clip(d * 1.12, 0.0, 1.0)[:, :, None]
             bg = a[None, None, :] * (1.0 - t) + b[None, None, :] * t
             rng = np.random.default_rng(1225)
             grain = rng.normal(0.0, 3.0, size=(h, w, 1)).astype(np.float32)
             out = np.clip(bg + grain, 0.0, 255.0).astype(np.uint8)
-            # Bake subtle sage-pine editorial dot matrix & double pine/gold border ONCE
-            dot_col = (138, 164, 146)
-            step = max(36, int(round(54 * min(w, h) / 1080.0)))
-            P = self.layout["photo"]
-            px0, py0 = int(P["x"] * self.dpr) - 18, int(P["y"] * self.dpr) - 18
-            px1, py1 = int((P["x"] + P["w"]) * self.dpr) + 18, int((P["y"] + P["h"]) * self.dpr) + 18
-            for gy in range(int(round(132 * h / 1920.0)), h - 42, step):
-                for gx in range(42, w - 30, step):
-                    if px0 < gx < px1 and py0 < gy < py1:
-                        continue
-                    _draw_circle_aa(out, gx, gy, 2.0, dot_col, None, 1.0, 0.78)
-            _draw_rect_stroke(out, 30, 124, w - 60, h - 168, (32, 108, 78), 2, 0.34)
-            _draw_rect_stroke(out, 40, 134, w - 80, h - 188, (206, 158, 52), 1, 0.46)
+            scale_ref = min(w, h) / 1080.0
+            step = max(44, int(round(68 * scale_ref)))
+            # Crisp thin Scandinavian pine-sage editorial grid lines (clearly sharp at 0s -> melts cleanly to bokeh!)
+            grid_col = (146, 174, 156)
+            for gx in range(42, w - 24, step):
+                _draw_line_aa(out, (gx, int(round(124 * h / 1920.0))), (gx, h - 44), grid_col, 1.1, 0.34)
+            for gy in range(int(round(132 * h / 1920.0)), h - 40, step):
+                _draw_line_aa(out, (30, gy), (w - 30, gy), grid_col, 1.1, 0.34)
+            # Crisp architectural '+' crosshairs & miniature gold diamond stars at intersections
+            cross_col = (52, 118, 90)
+            tick = max(4, int(round(6 * scale_ref)))
+            for idx_y, gy in enumerate(range(int(round(132 * h / 1920.0)), h - 40, step)):
+                for idx_x, gx in enumerate(range(42, w - 24, step)):
+                    if (idx_x + idx_y) % 2 == 0:
+                        _draw_line_aa(out, (gx - tick, gy), (gx + tick, gy), cross_col, 1.6, 0.62)
+                        _draw_line_aa(out, (gx, gy - tick), (gx, gy + tick), cross_col, 1.6, 0.62)
+                    else:
+                        _draw_vector_sparkle(out, gx, gy, 5.5 * scale_ref, (206, 154, 46), 0.72)
+            _draw_rect_stroke(out, 28, 122, w - 56, h - 164, (28, 106, 76), 3, 0.56)
+            _draw_rect_stroke(out, 38, 132, w - 76, h - 184, (208, 156, 44), 2, 0.68)
             return out
 
         if style == "tartan":
-            # Tactile Scottish holiday giftwrap plaid (ivory + pine bands + twin berry stripes + champagne gold + twill)
-            bg = np.full((h, w, 3), [249.0, 242.0, 227.0], dtype=np.float32)
+            # Crisp high-definition Scottish holiday giftwrap plaid (clearly sharp at 0s -> melts into painterly bokeh!)
+            bg = np.full((h, w, 3), [250.0, 243.0, 229.0], dtype=np.float32)
             yy, xx = np.mgrid[0:h, 0:w]
             period = max(96, int(round(156 * min(w, h) / 1080.0)))
             bw = int(round(period * 0.36))
             bx = ((xx % period) < bw).astype(np.float32)[:, :, None]
             by = ((yy % period) < bw).astype(np.float32)[:, :, None]
-            pine = np.array([22.0, 98.0, 74.0], dtype=np.float32)
-            bg = bg * (1.0 - bx * 0.15) + pine * (bx * 0.15)
-            bg = bg * (1.0 - by * 0.15) + pine * (by * 0.15)
+            pine = np.array([18.0, 96.0, 72.0], dtype=np.float32)
+            bg = bg * (1.0 - bx * 0.21) + pine * (bx * 0.21)
+            bg = bg * (1.0 - by * 0.21) + pine * (by * 0.21)
             r1, r2 = int(round(period * 0.525)), int(round(period * 0.602))
-            rx = ((((xx + r1) % period) < 5) | (((xx + r2) % period) < 5)).astype(np.float32)[:, :, None]
-            ry = ((((yy + r1) % period) < 5) | (((yy + r2) % period) < 5)).astype(np.float32)[:, :, None]
-            berry = np.array([196.0, 44.0, 58.0], dtype=np.float32)
+            rx = ((((xx + r1) % period) < 6) | (((xx + r2) % period) < 6)).astype(np.float32)[:, :, None]
+            ry = ((((yy + r1) % period) < 6) | (((yy + r2) % period) < 6)).astype(np.float32)[:, :, None]
+            berry = np.array([196.0, 38.0, 52.0], dtype=np.float32)
             rm = np.maximum(rx, ry)
-            bg = bg * (1.0 - rm * 0.22) + berry * (rm * 0.22)
+            bg = bg * (1.0 - rm * 0.30) + berry * (rm * 0.30)
             g1 = int(round(period * 0.166))
-            gx = (((xx + g1) % period) < 4).astype(np.float32)[:, :, None]
-            gy = (((yy + g1) % period) < 4).astype(np.float32)[:, :, None]
-            gold = np.array([218.0, 166.0, 48.0], dtype=np.float32)
+            gx = (((xx + g1) % period) < 5).astype(np.float32)[:, :, None]
+            gy = (((yy + g1) % period) < 5).astype(np.float32)[:, :, None]
+            gold = np.array([216.0, 160.0, 42.0], dtype=np.float32)
             gm = np.maximum(gx, gy)
-            bg = bg * (1.0 - gm * 0.28) + gold * (gm * 0.28)
-            twill = (((xx + yy) % 4) == 0).astype(np.float32)[:, :, None] * -5.0
+            bg = bg * (1.0 - gm * 0.34) + gold * (gm * 0.34)
+            twill = (((xx + yy) % 4) == 0).astype(np.float32)[:, :, None] * -6.0
             rng = np.random.default_rng(1225)
             grain = rng.normal(0.0, 2.2, size=(h, w, 1)).astype(np.float32)
             out = np.clip(bg + twill + grain, 0.0, 255.0).astype(np.uint8)
-            _draw_rect_stroke(out, 28, 122, w - 56, h - 164, (24, 96, 70), 3, 0.38)
-            _draw_rect_stroke(out, 38, 132, w - 76, h - 184, (214, 158, 44), 2, 0.58)
+            _draw_rect_stroke(out, 28, 122, w - 56, h - 164, (20, 94, 68), 3, 0.54)
+            _draw_rect_stroke(out, 38, 132, w - 76, h - 184, (214, 156, 42), 2, 0.72)
             return out
 
         if style == "bokeh":
@@ -1369,23 +1376,55 @@ class XmasGridPopRenderer:
         return out
 
     def _build_bg_blurred(self, sharp_bg: np.ndarray) -> np.ndarray:
-        """Precompute silky f/1.8 shallow-DOF blurred backdrop + subtle depth vignette ONCE at init."""
+        """Precompute dramatic f/1.2 shallow-DOF optical blur + depth shadow separation + soft perimeter bokeh ONCE."""
         h, w = sharp_bg.shape[:2]
         scale_ref = min(w, h) / 1080.0
-        sigma = max(5.0, 13.5 * scale_ref)
+        sigma = max(12.0, 29.0 * scale_ref)
         if HAS_CV2:
             blurred = cv2.GaussianBlur(sharp_bg, (0, 0), sigmaX=sigma, sigmaY=sigma).astype(np.float32)
         else:
             pil_b = Image.fromarray(sharp_bg, mode="RGB").filter(ImageFilter.GaussianBlur(radius=sigma))
             blurred = np.asarray(pil_b, dtype=np.float32)
-        # Subtle optical depth-separation vignette so foreground photo & white snow cap pop cleanly
+        # Dramatic studio depth-separation falloff so bright sharp foreground photo pops unmistakably!
         u = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
         v = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-        r2 = np.clip(u * u * 0.75 + v * v * 0.85, 0.0, 1.5)
+        r2 = np.clip(u * u * 0.80 + v * v * 0.90, 0.0, 1.5)
         is_light = bool(self.theme.get("textDark", False))
-        # On light cream/tartan paper: soft warm depth pull (~0.98 center -> ~0.90 corners); on dark themes: subtle deepen
-        vig = (0.985 - 0.082 * (r2 / 1.5)) if is_light else (0.96 - 0.14 * (r2 / 1.5))
-        return np.clip(blurred * vig[:, :, None], 0.0, 255.0).astype(np.uint8)
+        # Pull background gently darker & warmer behind the foreground plane (~0.90 center -> ~0.77 outer margins)
+        vig = (0.91 - 0.145 * (r2 / 1.5)) if is_light else (0.88 - 0.22 * (r2 / 1.5))
+        out = blurred * vig[:, :, None]
+
+        # Bloom large soft f/1.2 optical bokeh circles in outer margins when out of focus
+        rng = np.random.default_rng(202699)
+        bokeh_cols = [(255, 244, 214), (255, 224, 148), (218, 242, 232), (255, 216, 218)] if is_light else [(255, 224, 142), (168, 232, 255), (255, 136, 146), (112, 232, 188)]
+        b_layer = np.zeros((h, w, 3), dtype=np.float32)
+        for i in range(28):
+            zone = i % 4
+            if zone == 0:
+                cx, cy = rng.uniform(0, w), rng.uniform(40, h * 0.24)
+            elif zone == 1:
+                cx, cy = rng.uniform(0, w), rng.uniform(h * 0.78, h - 20)
+            elif zone == 2:
+                cx, cy = rng.uniform(0, w * 0.18), rng.uniform(h * 0.18, h * 0.85)
+            else:
+                cx, cy = rng.uniform(w * 0.82, w), rng.uniform(h * 0.18, h * 0.85)
+            rad = max(24, int(round(rng.uniform(46, 118) * scale_ref)))
+            col = np.array(bokeh_cols[i % len(bokeh_cols)], dtype=np.float32)
+            x0, y0 = max(0, int(cx) - rad), max(0, int(cy) - rad)
+            x1, y1 = min(w, int(cx) + rad), min(h, int(cy) + rad)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            rr = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / float(rad)
+            disc = np.clip(1.0 - rr * rr, 0.0, 1.0) ** 1.6
+            gain = 0.24 if is_light else 0.26
+            b_layer[y0:y1, x0:x1] += disc[:, :, None] * col[None, None, :] * gain
+        if is_light:
+            # Blend soft pastel bokeh gently without blowing out highlights
+            out = out * 0.88 + np.clip(out + b_layer * 0.55, 0.0, 255.0) * 0.12 + b_layer * 0.22
+        else:
+            out = out + b_layer
+        return np.clip(out, 0.0, 255.0).astype(np.uint8)
 
     @staticmethod
     def _build_drop_shadow(w_px: int, h_px: int, blur_logical: int, off_y_logical: int, opacity: float) -> tuple[np.ndarray, int]:
@@ -1845,16 +1884,16 @@ class XmasGridPopRenderer:
         active_track = st >= ACT_GATES["vector"] + 0.5 and not self.grade_sweep["active"] and not self.grade_sweep["done"] and not self.complete
         self.track_alpha += ((0.96 if active_track else 0.0) - self.track_alpha) * min(1.0, dt * (4.5 if active_track else 8.0))
 
-        # Smooth cinema rack-focus (Sharp background at opening -> silky shallow-DOF bokeh once foreground poster appears!)
+        # Smooth dramatic cinema rack-focus (100% crisp textured bg at opening -> f/1.2 deep optical bokeh once foreground appears!)
         if not self.artboard["styled"]:
             target_blur = 0.0
         elif st < ACT_GATES["waveA"]:
-            target_blur = 0.78
+            target_blur = 0.92
         elif st < ACT_GATES["grade"]:
             target_blur = 1.0
         else:
-            target_blur = 0.88
-        self.bg_blur_t += (target_blur - self.bg_blur_t) * min(1.0, dt * 2.5)
+            target_blur = 0.95
+        self.bg_blur_t += (target_blur - self.bg_blur_t) * min(1.0, dt * 3.2)
 
         for zc in self.zoom_cards:
             if zc["vis"] and zc["popP"] < 1.0:

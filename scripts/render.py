@@ -413,6 +413,281 @@ def _synth_xmas_stdlib(wav_path: Path, mode: str, duration: float, sr: int, n_to
         wf.writeframes(pcm.tobytes())
 
 
+def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1.28, seed: int = 20261225) -> None:
+    """Synthesize a crisp, tactile, stereo-panned AI-work foley SFX track synced to all 6 acts.
+
+    Designed to layer harmoniously on top of real studio Christmas BGM (or stand alone in 'sfx' mode):
+    - 3D card flip-slam whoosh & woody card landing thud
+    - Mechanical drafting ticks & crystalline NOEL LOCK focus double-chirp
+    - Rapid stereo pixel-block tactile pops & 5 ascending eyedropper glass chimes
+    - Pen-tool precision stylus anchor clicks & subtle fairy-light twinkles
+    - Accelerating 40-cursor AI-swarm mouse/key flurry + 2 glossy macro-card whoosh-pops + camera glide whooshes
+    - Left-to-right panning starlight scan shimmer + tactile typewriter keystrokes
+    - Bar-6 climax DSLR mechanical shutter ('Ka-Chik!') + festive confetti popper & foil sparkle tail
+    """
+    sr = 44100
+    n_total = max(sr, int(round(duration * sr)))
+    if not HAS_NUMPY:
+        _synth_xmas_stdlib(wav_path, "sfx", duration, sr, n_total, seed)
+        return
+
+    rng = np.random.default_rng(seed + 404)
+    L = np.zeros(n_total, dtype=np.float32)
+    R = np.zeros(n_total, dtype=np.float32)
+    spd = max(0.5, float(speed))
+    climax_t = min(duration - 1.5, 17.1 / spd)
+    if abs(climax_t - 13.37) < 0.35:
+        climax_t = 13.37
+
+    def mix(t0: float, sig: np.ndarray, pan: float = 0.0, gain: float = 1.0) -> None:
+        i0 = int(round(t0 * sr))
+        if i0 >= n_total or len(sig) == 0:
+            return
+        s0 = 0
+        if i0 < 0:
+            s0 = -i0
+            i0 = 0
+        rem = min(len(sig) - s0, n_total - i0)
+        if rem <= 0:
+            return
+        p = max(-1.0, min(1.0, pan))
+        gl = gain * math.cos((p + 1.0) * math.pi * 0.25)
+        gr = gain * math.sin((p + 1.0) * math.pi * 0.25)
+        seg = sig[s0 : s0 + rem]
+        L[i0 : i0 + rem] += seg * gl
+        R[i0 : i0 + rem] += seg * gr
+
+    def mix_stereo_sweep(t0: float, sig: np.ndarray, pan0: float, pan1: float, gain: float = 1.0) -> None:
+        i0 = int(round(t0 * sr))
+        if i0 >= n_total or len(sig) == 0:
+            return
+        s0 = max(0, -i0)
+        i0 = max(0, i0)
+        rem = min(len(sig) - s0, n_total - i0)
+        if rem <= 0:
+            return
+        p = np.linspace(pan0, pan1, len(sig), dtype=np.float32)[s0 : s0 + rem]
+        ang = (np.clip(p, -1.0, 1.0) + 1.0) * (np.pi * 0.25)
+        seg = sig[s0 : s0 + rem] * gain
+        L[i0 : i0 + rem] += seg * np.cos(ang)
+        R[i0 : i0 + rem] += seg * np.sin(ang)
+
+    def make_whoosh(dur: float, f_start: float = 280.0, f_end: float = 1600.0, gain: float = 0.34) -> np.ndarray:
+        n = max(64, int(dur * sr))
+        t = np.arange(n, dtype=np.float32) / sr
+        noise = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
+        # Smooth bandpass-like air sweep via soft lowpass difference + swept tonal air whistle
+        k_lp = max(3, int(sr / 1800))
+        lp = np.convolve(noise, np.ones(k_lp, dtype=np.float32) / k_lp, mode="same")
+        air = lp - np.convolve(lp, np.ones(k_lp * 4, dtype=np.float32) / (k_lp * 4), mode="same")
+        freq = np.linspace(f_start, f_end, n, dtype=np.float32)
+        phase = 2.0 * np.pi * np.cumsum(freq) / sr
+        env = np.sin(np.pi * (t / dur)) ** 1.45
+        return (air * 1.45 + np.sin(phase) * 0.14) * env * gain
+
+    def make_tactile_click(freq: float = 1950.0, vel: float = 0.32, woody: bool = True) -> np.ndarray:
+        """Crisp Apple/Figma tactile UI switch & wooden marimba micro-click."""
+        n = int(0.036 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        # Ultra-short sharp transient snap (2ms)
+        snap_noise = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
+        hp = np.diff(snap_noise, prepend=0.0) * np.exp(-t * 480.0) * 0.42
+        # Crisp pitched tactile body
+        f_drop = freq * (1.0 + 0.38 * np.exp(-t * 280.0))
+        ph = 2.0 * np.pi * np.cumsum(f_drop) / sr
+        body = np.sin(ph) * np.exp(-t * (115.0 if woody else 160.0)) * 0.78
+        if woody:
+            body += np.sin(ph * 2.04) * np.exp(-t * 210.0) * 0.28
+        atk = np.minimum(1.0, t / 0.0012)
+        return (body + hp) * atk * vel
+
+    def make_bubble_pop(f0: float = 420.0, f1: float = 1180.0, dur: float = 0.058, vel: float = 0.34) -> np.ndarray:
+        """Playful tactile pitch-gliding UI pop for pixel blocks & zoom cards."""
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        freq = f0 + (f1 - f0) * (1.0 - np.exp(-t * 42.0))
+        ph = 2.0 * np.pi * np.cumsum(freq) / sr
+        env = np.minimum(1.0, t / 0.0025) * np.exp(-t / (dur * 0.36))
+        return (np.sin(ph) * 0.80 + np.sin(ph * 2.0) * 0.22) * env * vel
+
+    def make_glass_chime(freq: float, dur: float = 0.24, vel: float = 0.22) -> np.ndarray:
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        sig = (
+            np.sin(2.0 * np.pi * freq * t) * np.exp(-t * 10.5) * 0.68
+            + np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t * 17.0) * 0.24
+            + np.sin(2.0 * np.pi * (freq * 3.01) * t) * np.exp(-t * 28.0) * 0.10
+        )
+        return sig * np.minimum(1.0, t / 0.002) * vel
+
+    def make_keystroke(vel: float = 0.30) -> np.ndarray:
+        """Crisp mechanical typewriter / tactile keyboard keystroke."""
+        n = int(0.032 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
+        clack = np.diff(nz, prepend=0.0) * np.exp(-t * 360.0) * 0.58
+        thock = np.sin(2.0 * np.pi * float(rng.uniform(280.0, 420.0)) * t) * np.exp(-t * 150.0) * 0.45
+        ping = np.sin(2.0 * np.pi * float(rng.uniform(2600.0, 3800.0)) * t) * np.exp(-t * 240.0) * 0.28
+        return (clack + thock + ping) * np.minimum(1.0, t / 0.001) * vel
+
+    def make_card_land_thud(vel: float = 0.42) -> np.ndarray:
+        n = int(0.14 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        freq = 64.0 + 95.0 * np.exp(-t * 34.0)
+        ph = 2.0 * np.pi * np.cumsum(freq) / sr
+        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32) * np.exp(-t * 120.0) * 0.24
+        return (np.sin(ph) * np.exp(-t * 22.0) + nz) * np.minimum(1.0, t / 0.002) * vel
+
+    def make_dslr_shutter(vel: float = 0.54) -> np.ndarray:
+        """Authentic 2-blade mechanical DSLR shutter ('Ka-Chik!')."""
+        n = int(0.14 * sr)
+        out = np.zeros(n, dtype=np.float32)
+        for offset_s, f_hi, f_lo, amp in ((0.0, 3400.0, 520.0, 1.0), (0.046, 2650.0, 410.0, 0.82)):
+            i0 = int(offset_s * sr)
+            ln = min(int(0.042 * sr), n - i0)
+            if ln <= 0:
+                continue
+            t = np.arange(ln, dtype=np.float32) / sr
+            nz = rng.uniform(-1.0, 1.0, size=ln).astype(np.float32)
+            mech = np.diff(nz, prepend=0.0) * np.exp(-t * 210.0) * 0.62
+            spring = np.sin(2.0 * np.pi * f_hi * t) * np.exp(-t * 190.0) * 0.34
+            body = np.sin(2.0 * np.pi * f_lo * t) * np.exp(-t * 120.0) * 0.36
+            out[i0 : i0 + ln] += (mech + spring + body) * np.minimum(1.0, t / 0.001) * amp
+        return out * vel
+
+    def make_confetti_popper(vel: float = 0.46) -> np.ndarray:
+        """Festive party-popper pop + gentle shimmering metallic foil flutter tail."""
+        n = int(0.95 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        # Crisp cork/air pop
+        f_pop = 120.0 + 380.0 * np.exp(-t * 65.0)
+        pop = np.sin(2.0 * np.pi * np.cumsum(f_pop) / sr) * np.exp(-t * 42.0) * 0.68
+        burst_nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
+        air_burst = np.diff(burst_nz, prepend=0.0) * np.exp(-t * 28.0) * 0.48
+        # Delicate sparkling foil rain tail
+        shimmer = np.zeros(n, dtype=np.float32)
+        for f_sh in (4200.0, 5600.0, 7100.0, 8900.0):
+            mod = 0.5 + 0.5 * np.sin(2.0 * np.pi * float(rng.uniform(7.0, 15.0)) * t + float(rng.uniform(0, 6.28)))
+            shimmer += np.sin(2.0 * np.pi * f_sh * t) * mod * np.exp(-t * 3.8) * 0.055
+        return (pop + air_burst + shimmer) * np.minimum(1.0, t / 0.0015) * vel
+
+    # --- ACT 1 (0.0s - 1.1s): 3D Card Flip-Slam Whoosh + Drafting Ticks + NOEL LOCK Double-Chirp ---
+    mix_stereo_sweep(0.02, make_whoosh(0.42, 240.0, 1450.0, gain=0.40), -0.65, 0.35, gain=1.0)
+    mix(0.24, make_card_land_thud(0.42), pan=0.0)
+    for k, dt_t in enumerate((0.36, 0.48, 0.60, 0.72)):
+        mix(dt_t / (spd / 1.28), make_tactile_click(1450.0 + k * 140.0, vel=0.28), pan=-0.35 + k * 0.22)
+    # Iconic AI Focus-Lock double-chirp right as NOEL LOCK reticle snaps!
+    t_lock = 0.78 / (spd / 1.28)
+    mix(t_lock, make_glass_chime(1318.5, dur=0.11, vel=0.30), pan=0.15)
+    mix(t_lock + 0.075, make_glass_chime(1760.0, dur=0.18, vel=0.34), pan=0.20)
+
+    # --- ACT 2 (1.1s - 3.6s): 48-Cell Pixel Snow Pops + 5 Eyedropper Swatch Glass Chimes ---
+    t_pix0 = ACT_GATES["pixel"] / spd
+    t_vec0 = ACT_GATES["vector"] / spd
+    scale_notes = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51]  # C major pentatonic
+    n_pix_sfx = 34
+    for i in range(n_pix_sfx):
+        u = i / float(max(1, n_pix_sfx - 1))
+        tt = t_pix0 + u * (t_vec0 - t_pix0 - 0.12) + float(rng.uniform(-0.015, 0.015))
+        pan = float(rng.uniform(-0.68, 0.68))
+        base_f = scale_notes[i % len(scale_notes)]
+        if i % 3 == 0:
+            mix(tt, make_bubble_pop(base_f * 0.72, base_f * 1.45, dur=0.052, vel=0.26), pan=pan)
+        else:
+            mix(tt, make_tactile_click(base_f * 1.85, vel=0.29, woody=True), pan=pan)
+    # 5 ascending crystalline eyedropper sample chimes
+    for s_i in range(5):
+        tsw = t_pix0 + 0.45 + s_i * ((t_vec0 - t_pix0 - 0.75) / 4.5)
+        mix(tsw, make_glass_chime(scale_notes[s_i + 2], dur=0.26, vel=0.25), pan=-0.45 + s_i * 0.22)
+
+    # --- ACT 3 (3.6s - 6.25s): Pen-Tool Fairy-Light Vector Contour Clicks + Laser Scan Swish ---
+    t_wavA = ACT_GATES["waveA"] / spd
+    mix_stereo_sweep(t_vec0 + 0.04, make_whoosh(0.55, 600.0, 2400.0, gain=0.26), -0.7, 0.7)
+    n_pen = 30
+    for i in range(n_pen):
+        tt = t_vec0 + (i / float(n_pen)) * (t_wavA - t_vec0 - 0.08) + float(rng.uniform(-0.012, 0.012))
+        pan = float(rng.uniform(-0.62, 0.62))
+        mix(tt, make_tactile_click(2350.0 + (i % 5) * 240.0, vel=0.26, woody=False), pan=pan)
+        if i % 4 == 0:
+            mix(tt + 0.01, make_glass_chime(scale_notes[(i // 4) % len(scale_notes)] * 2.0, dur=0.14, vel=0.15), pan=pan)
+
+    # --- ACT 4A / 4B / 4C (6.25s - 11.9s): Accelerating 40-Cursor Swarm Flurry + Macro Card Pops + Camera Glides ---
+    t_wavB = ACT_GATES["waveB"] / spd
+    t_grade = ACT_GATES["grade"] / spd
+    # Camera macro push-in & pull-back air glides
+    mix_stereo_sweep(climax_t * 0.50, make_whoosh(0.68, 220.0, 1280.0, gain=0.30), -0.5, 0.5)
+    mix_stereo_sweep(climax_t * 0.74, make_whoosh(0.62, 1280.0, 260.0, gain=0.28), 0.5, -0.5)
+
+    # Accelerating tactile multi-cursor flurry (denser during 4B Jingle Surge!)
+    t_cur = t_wavA + 0.06
+    idx_c = 0
+    while t_cur < t_grade - 0.08:
+        in_surge = (t_cur >= t_wavB)
+        step_t = float(rng.uniform(0.055, 0.095)) if in_surge else float(rng.uniform(0.095, 0.155))
+        pan = float(rng.uniform(-0.78, 0.78))
+        pitch = 1650.0 + (idx_c % 7) * 210.0 + (260.0 if in_surge else 0.0)
+        if idx_c % 5 == 0:
+            mix(t_cur, make_bubble_pop(540.0 + (idx_c % 4) * 110.0, 1240.0 + (idx_c % 4) * 160.0, dur=0.048, vel=0.24), pan=pan)
+        else:
+            mix(t_cur, make_tactile_click(pitch, vel=0.26 if in_surge else 0.21, woody=(idx_c % 2 == 0)), pan=pan)
+        t_cur += step_t
+        idx_c += 1
+
+    # 2 Unmistakable Glossy Macro Zoom Card Pop-Ups!
+    for z_idx, z_off, z_pan in ((0, 0.25, -0.55), (1, 1.05, 0.55)):
+        tz = (ACT_GATES["waveB"] + z_off) / spd
+        mix(tz - 0.10, make_whoosh(0.22, 420.0, 1950.0, gain=0.32), pan=z_pan)
+        mix(tz + 0.02, make_bubble_pop(460.0 + z_idx * 120.0, 1380.0 + z_idx * 160.0, dur=0.075, vel=0.42), pan=z_pan)
+        mix(tz + 0.03, make_glass_chime(1568.0 + z_idx * 192.0, dur=0.22, vel=0.24), pan=z_pan)
+
+    # --- ACT 5 (11.88s - 13.37s): Panning Golden Starlight Clarity Scan + Typewriter Keystrokes ---
+    scan_dur = max(0.85, climax_t - t_grade)
+    # Lush sweeping starlight air + rising pentatonic wind-chime shimmer gliding left -> right!
+    mix_stereo_sweep(t_grade, make_whoosh(scan_dur, 480.0, 3200.0, gain=0.30), -0.82, 0.82)
+    chime_notes = [587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51, 1567.98, 1760.00, 2093.00]
+    for ci, freq_c in enumerate(chime_notes):
+        u = ci / float(len(chime_notes) - 1)
+        mix(t_grade + u * (scan_dur * 0.92), make_glass_chime(freq_c, dur=0.34, vel=0.22), pan=-0.75 + u * 1.50)
+    # Crisp typewriter keystrokes for the festive title typing in
+    t_type = t_grade + 0.24 / spd
+    for k in range(16):
+        if t_type < climax_t - 0.08:
+            mix(t_type, make_keystroke(vel=0.28), pan=-0.38 + (k / 16.0) * 0.45)
+        t_type += float(rng.uniform(0.048, 0.078))
+
+    # --- ACT 6 CLIMAX (13.37s Bar-6 Beat Drop): DSLR Mechanical Shutter + Confetti Party Popper! ---
+    mix(climax_t - 0.02, make_dslr_shutter(vel=0.58), pan=0.0)
+    mix(climax_t + 0.02, make_confetti_popper(vel=0.46), pan=0.0)
+    # Subtle joyful final resolution chime triad
+    for idx_f, mf in enumerate((1046.50, 1318.51, 1567.98, 2093.00)):
+        mix(climax_t + 0.05 + idx_f * 0.032, make_glass_chime(mf, dur=0.85, vel=0.18), pan=-0.42 + idx_f * 0.28)
+
+    # Smooth tail fade & soft saturation limiter
+    fade_n = min(int(0.8 * sr), n_total // 4)
+    if fade_n > 0:
+        ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+        L[-fade_n:] *= ramp
+        R[-fade_n:] *= ramp
+    peak = max(float(np.max(np.abs(L))), float(np.max(np.abs(R))), 1e-5)
+    if peak > 0.92:
+        sc = 0.92 / peak
+        L *= sc
+        R *= sc
+    L = np.tanh(L * 1.05)
+    R = np.tanh(R * 1.05)
+
+    inter = np.empty(n_total * 2, dtype=np.int16)
+    inter[0::2] = np.clip(L * 32767.0, -32767, 32767).astype(np.int16)
+    inter[1::2] = np.clip(R * 32767.0, -32767, 32767).astype(np.int16)
+
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(inter.tobytes())
+
+
 # ---------------------------------------------------------------------------
 # Offline HyperFrames Bundle Builder & Direct FFmpeg Renderer
 # ---------------------------------------------------------------------------
@@ -432,14 +707,45 @@ def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dic
 
     audio_rel = None
     audio_file_path: Path | None = None
+    sfx_wav_path: Path | None = None
     audio_mode = cfg["audio"]
     if audio_mode in ("xmas", "jingle", "trendy", "hiphop"):
         src_bgm = AUDIO_DIR / ("xmas_trendy.mp3" if audio_mode in ("trendy", "hiphop") else "xmas_jingle.mp3")
+        sfx_tmp = bundle_dir.parent / "work" / "ai_work_sfx.wav"
+        synthesize_ai_work_sfx_wav(sfx_tmp, cfg["duration"], cfg["speed"], cfg["seed"])
+        sfx_wav_path = sfx_tmp
         if src_bgm.is_file():
-            dst_bgm = assets_dir / "audio.mp3"
-            shutil.copy2(src_bgm, dst_bgm)
-            audio_rel = "assets/audio.mp3"
-            audio_file_path = dst_bgm
+            dst_mixed = assets_dir / "audio.wav"
+            # Pre-mix real studio Christmas BGM + crisp tactile AI-work foley SFX via ffmpeg (lossless PCM WAV, universal codec!)
+            ff_bin = locate_ffmpeg()
+            fade_out_st = max(0.5, float(cfg["duration"]) - 1.5)
+            mixed_ok = False
+            if ff_bin:
+                mix_cmd = [
+                    ff_bin, "-y", "-loglevel", "error",
+                    "-stream_loop", "-1", "-i", str(src_bgm),
+                    "-i", str(sfx_tmp),
+                    "-t", f"{float(cfg['duration']):.3f}",
+                    "-filter_complex",
+                    (
+                        f"[0:a]aresample=48000,volume=0.66,afade=t=in:st=0:d=0.10,afade=t=out:st={fade_out_st:.2f}:d=1.5[bgm];"
+                        f"[1:a]aresample=48000,volume=1.18[sfx];"
+                        f"[bgm][sfx]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]"
+                    ),
+                    "-map", "[out]",
+                    "-c:a", "pcm_s16le",
+                    str(dst_mixed),
+                ]
+                res = subprocess.run(mix_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                mixed_ok = (res.returncode == 0 and dst_mixed.is_file() and dst_mixed.stat().st_size > 4096)
+            if mixed_ok:
+                audio_rel = "assets/audio.wav"
+                audio_file_path = dst_mixed
+            else:
+                dst_bgm = assets_dir / "audio.mp3"
+                shutil.copy2(src_bgm, dst_bgm)
+                audio_rel = "assets/audio.mp3"
+                audio_file_path = dst_bgm
         else:
             wav_path = assets_dir / "audio.wav"
             synthesize_xmas_audio_wav(wav_path, "xmas", cfg["duration"], cfg["seed"])
@@ -447,7 +753,7 @@ def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dic
             audio_file_path = wav_path
     elif audio_mode == "sfx":
         wav_path = assets_dir / "audio.wav"
-        synthesize_xmas_audio_wav(wav_path, "sfx", cfg["duration"], cfg["seed"])
+        synthesize_ai_work_sfx_wav(wav_path, cfg["duration"], cfg["speed"], cfg["seed"])
         audio_rel = "assets/audio.wav"
         audio_file_path = wav_path
 
@@ -604,13 +910,11 @@ def _render_mp4_with_python_engine(
         "-i", "-",
     ]
     if audio_wav is not None and audio_wav.is_file():
-        fade_out_st = max(0.5, dur - 1.5)
+        # Audio is already duration-matched & smoothly faded during BGM+SFX pre-mix (avoid double fade!)
         ff_cmd += [
-            "-stream_loop", "-1",
             "-i", str(audio_wav),
             "-map", "0:v:0",
             "-map", "1:a:0",
-            "-af", f"afade=t=in:st=0:d=0.10,afade=t=out:st={fade_out_st:.2f}:d=1.5",
             "-c:a", "aac",
             "-b:a", "192k",
             "-shortest",
