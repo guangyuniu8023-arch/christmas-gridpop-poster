@@ -11,3 +11,8 @@ Audio Licenses (100% Commercial-Safe Creative Commons Attribution 4.0)
    Artist: Kevin MacLeod (incompetech.com)
    License: Creative Commons: By Attribution 4.0 International (CC BY 4.0)
    Commercial use permitted with attribution.
+
+3. sfx/*.wav (10 real studio UI / mouse / switch / card foley samples)
+   Source: Kenney "Interface Sounds" & "UI Audio" (kenney.nl)
+   License: Creative Commons Zero 1.0 Universal (CC0 1.0 Public Domain)
+   Free for personal, educational, and commercial use with no attribution required.

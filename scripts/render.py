@@ -413,15 +413,40 @@ def _synth_xmas_stdlib(wav_path: Path, mode: str, duration: float, sr: int, n_to
         wf.writeframes(pcm.tobytes())
 
 
-def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1.28, seed: int = 20261225) -> None:
-    """Synthesize punchy, crystal-clear, unpitched physical AI-work foley (ZERO synth melodies or extra BGM).
+def _load_real_sfx_bank(sfx_dir: Path) -> dict[str, "np.ndarray"]:
+    """Load bundled real studio-recorded CC0 16-bit 44.1kHz mono WAV samples into peak-normalized float32 arrays."""
+    bank: dict[str, np.ndarray] = {}
+    if not sfx_dir.is_dir():
+        return bank
+    for wav_file in sorted(sfx_dir.glob("*.wav")):
+        try:
+            with wave.open(str(wav_file), "rb") as wf:
+                n_ch = wf.getnchannels()
+                raw = wf.readframes(wf.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            if n_ch > 1:
+                arr = arr.reshape(-1, n_ch).mean(axis=1)
+            pk = max(1e-4, float(np.max(np.abs(arr))))
+            bank[wav_file.stem] = (arr / pk).astype(np.float32)
+        except Exception:
+            continue
+    return bank
 
-    Uses real-world tactile sound signatures that cut cleanly through -14.5 LUFS studio BGM without ever clashing musically:
-    - Real dual-transient microswitch mouse clicks (button-down + 16ms release click)
-    - Crisp matte woody 'tok!' UI pops for pixel blocks & macro zoom cards (single non-musical transient, no scales!)
-    - Mechanical keyboard thock+clack keystrokes for title typing
-    - Punchy stereo air whooshes for 3D card flip-in, camera push/pull, and clarity sweep
-    - Authentic 2-blade DSLR mechanical shutter ('KA-CHIK!') + punchy confetti popper on Bar-6 climax
+
+def _pitch_shift_sample(sig: "np.ndarray", rate: float) -> "np.ndarray":
+    if abs(rate - 1.0) < 0.005 or len(sig) < 8:
+        return sig
+    new_len = max(8, int(round(len(sig) / rate)))
+    x_old = np.linspace(0.0, 1.0, len(sig), dtype=np.float32)
+    x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+    return np.interp(x_new, x_old, sig).astype(np.float32)
+
+
+def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1.28, seed: int = 20261225) -> None:
+    """Sequence real studio-recorded CC0 UI/mouse/keyboard/switch foley samples synced to all 6 acts.
+
+    Uses real bundled CC0 Kenney WAV recordings (assets/audio/sfx/*.wav) — zero synthetic noise hiss,
+    zero robotic buzz, and zero clashing electronic melodies over the real Christmas BGM.
     """
     sr = 44100
     n_total = max(sr, int(round(duration * sr)))
@@ -434,6 +459,7 @@ def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1
             wf.writeframes(b"\x00\x00\x00\x00" * n_total)
         return
 
+    bank = _load_real_sfx_bank(AUDIO_DIR / "sfx")
     rng = np.random.default_rng(seed + 404)
     L = np.zeros(n_total, dtype=np.float32)
     R = np.zeros(n_total, dtype=np.float32)
@@ -442,9 +468,14 @@ def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1
     if abs(climax_t - 13.37) < 0.35:
         climax_t = 13.37
 
-    def mix(t0: float, sig: np.ndarray, pan: float = 0.0, gain: float = 1.0) -> None:
+    def play(name: str, t0: float, pan: float = 0.0, gain: float = 0.65, rate: float = 1.0) -> None:
+        sig = bank.get(name)
+        if sig is None or len(sig) == 0:
+            return
+        if abs(rate - 1.0) >= 0.005:
+            sig = _pitch_shift_sample(sig, rate)
         i0 = int(round(t0 * sr))
-        if i0 >= n_total or len(sig) == 0:
+        if i0 >= n_total:
             return
         s0 = max(0, -i0)
         i0 = max(0, i0)
@@ -458,194 +489,93 @@ def synthesize_ai_work_sfx_wav(wav_path: Path, duration: float, speed: float = 1
         L[i0 : i0 + rem] += seg * gl
         R[i0 : i0 + rem] += seg * gr
 
-    def mix_stereo_sweep(t0: float, sig: np.ndarray, pan0: float, pan1: float, gain: float = 1.0) -> None:
-        i0 = int(round(t0 * sr))
-        if i0 >= n_total or len(sig) == 0:
-            return
-        s0 = max(0, -i0)
-        i0 = max(0, i0)
-        rem = min(len(sig) - s0, n_total - i0)
-        if rem <= 0:
-            return
-        p = np.linspace(pan0, pan1, len(sig), dtype=np.float32)[s0 : s0 + rem]
-        ang = (np.clip(p, -1.0, 1.0) + 1.0) * (np.pi * 0.25)
-        seg = sig[s0 : s0 + rem] * gain
-        L[i0 : i0 + rem] += seg * np.cos(ang)
-        R[i0 : i0 + rem] += seg * np.sin(ang)
+    # --- ACT 1 (0.0s - 1.1s): 3D Card Slide-In + Real Mouse Click/Release + NOEL LOCK Snap ---
+    play("card_slide", 0.04, pan=-0.25, gain=0.68, rate=0.92)
+    play("lock_snap", 0.24, pan=0.0, gain=0.58, rate=1.05)
+    t_drag = 0.48 / (spd / 1.28)
+    play("mouse_click", t_drag, pan=-0.25, gain=0.72, rate=1.00)
+    play("mouse_release", t_drag + 0.14, pan=-0.10, gain=0.52, rate=1.02)
+    t_lock = 0.78 / (spd / 1.28)
+    play("mouse_click", t_lock, pan=0.18, gain=0.74, rate=1.04)
+    play("lock_snap", t_lock + 0.05, pan=0.22, gain=0.62, rate=1.18)
 
-    def make_air_whoosh(dur: float, band_lp: int = 20, gain: float = 0.65) -> np.ndarray:
-        """Punchy breathy cinematic air whoosh (zero tonal whistle)."""
-        n = max(64, int(dur * sr))
-        t = np.arange(n, dtype=np.float32) / sr
-        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-        lp1 = np.convolve(nz, np.ones(band_lp, dtype=np.float32) / band_lp, mode="same")
-        lp2 = np.convolve(lp1, np.ones(band_lp * 4, dtype=np.float32) / (band_lp * 4), mode="same")
-        air = lp1 - lp2
-        # Normalize air to unit peak before shaping envelope so loudness is consistent!
-        air = air / max(1e-4, float(np.max(np.abs(air))))
-        env = np.sin(np.pi * (t / dur)) ** 1.45
-        return air * env * gain
-
-    def make_real_mouse_click(vel: float = 0.62, double_release: bool = True) -> np.ndarray:
-        """Authentic tactile microswitch mouse click (2.8-4.2kHz plastic snap, cuts cleanly through music!)."""
-        n = int(0.032 * sr)
-        out = np.zeros(n, dtype=np.float32)
-        events = ((0.0, 3450.0, 1.0), (0.014, 2650.0, 0.42)) if double_release else ((0.0, 3600.0, 1.0),)
-        for off_s, f_res, amp in events:
-            i0 = int(off_s * sr)
-            ln = min(int(0.011 * sr), n - i0)
-            if ln <= 0:
-                continue
-            t = np.arange(ln, dtype=np.float32) / sr
-            nz = rng.uniform(-1.0, 1.0, size=ln).astype(np.float32)
-            # Razor-tight microswitch plastic snap (3ms decay) + tiny crisp housing click
-            snap = np.sin(2.0 * np.pi * f_res * t) * np.exp(-t * 620.0) * 0.72
-            snap += np.sin(2.0 * np.pi * (f_res * 0.48) * t) * np.exp(-t * 480.0) * 0.42
-            imp = np.diff(nz, prepend=0.0) * np.exp(-t * 700.0) * 0.55
-            seg = (snap + imp) * np.minimum(1.0, t / 0.0004)
-            seg = seg / max(1e-4, float(np.max(np.abs(seg))))
-            out[i0 : i0 + ln] += seg * amp
-        return out * vel
-
-    def make_woody_ui_pop(vel: float = 0.66, pitch_mult: float = 1.0) -> np.ndarray:
-        """Single crisp matte wooden 'tok!' UI pop (unpitched percussive knock, NOT a musical note!)."""
-        n = int(0.038 * sr)
-        t = np.arange(n, dtype=np.float32) / sr
-        f = (260.0 + 360.0 * np.exp(-t * 95.0)) * pitch_mult
-        ph = 2.0 * np.pi * np.cumsum(f) / sr
-        tok = np.sin(ph) * np.exp(-t * 115.0) * 0.82
-        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-        crisp = np.diff(nz, prepend=0.0) * np.exp(-t * 520.0) * 0.38
-        sig = (tok + crisp) * np.minimum(1.0, t / 0.0008)
-        sig = sig / max(1e-4, float(np.max(np.abs(sig))))
-        return sig * vel
-
-    def make_card_snap_pop(vel: float = 0.78) -> np.ndarray:
-        """Punchy matte card/paper snap for 3D card land & macro zoom card pop-ups."""
-        n = int(0.068 * sr)
-        t = np.arange(n, dtype=np.float32) / sr
-        # Low matte thud + crisp paper whip-snap
-        f_thud = 95.0 + 185.0 * np.exp(-t * 70.0)
-        thud = np.sin(2.0 * np.pi * np.cumsum(f_thud) / sr) * np.exp(-t * 48.0) * 0.75
-        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-        snap = np.diff(nz, prepend=0.0) * np.exp(-t * 280.0) * 0.62
-        sig = (thud + snap) * np.minimum(1.0, t / 0.001)
-        sig = sig / max(1e-4, float(np.max(np.abs(sig))))
-        return sig * vel
-
-    def make_mech_key(vel: float = 0.64) -> np.ndarray:
-        """Crisp mechanical keyboard keystroke (punchy keycap thock + 3.5kHz switch clack)."""
-        n = int(0.028 * sr)
-        t = np.arange(n, dtype=np.float32) / sr
-        thock = np.sin(2.0 * np.pi * float(rng.uniform(230.0, 310.0)) * t) * np.exp(-t * 155.0) * 0.68
-        clack = np.sin(2.0 * np.pi * float(rng.uniform(3100.0, 4100.0)) * t) * np.exp(-t * 540.0) * 0.62
-        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-        imp = np.diff(nz, prepend=0.0) * np.exp(-t * 480.0) * 0.55
-        sig = (thock + clack + imp) * np.minimum(1.0, t / 0.0005)
-        sig = sig / max(1e-4, float(np.max(np.abs(sig))))
-        return sig * vel
-
-    def make_dslr_shutter(vel: float = 0.88) -> np.ndarray:
-        """Unmistakable Canon/Sony 2-blade mechanical DSLR camera shutter ('KA-CHIK!')."""
-        n = int(0.14 * sr)
-        out = np.zeros(n, dtype=np.float32)
-        for off_s, f_mech, amp in ((0.0, 3200.0, 1.0), (0.048, 2550.0, 0.86)):
-            i0 = int(off_s * sr)
-            ln = min(int(0.036 * sr), n - i0)
-            if ln <= 0:
-                continue
-            t = np.arange(ln, dtype=np.float32) / sr
-            nz = rng.uniform(-1.0, 1.0, size=ln).astype(np.float32)
-            blade = np.diff(nz, prepend=0.0) * np.exp(-t * 240.0) * 0.85
-            spring = np.sin(2.0 * np.pi * f_mech * t) * np.exp(-t * 360.0) * 0.52
-            mirror = np.sin(2.0 * np.pi * 440.0 * t) * np.exp(-t * 140.0) * 0.58
-            seg = (blade + spring + mirror) * np.minimum(1.0, t / 0.0005)
-            seg = seg / max(1e-4, float(np.max(np.abs(seg))))
-            out[i0 : i0 + ln] += seg * amp
-        return out * vel
-
-    def make_confetti_pop(vel: float = 0.72) -> np.ndarray:
-        """Punchy physical party-popper cork pop + crisp airy confetti scatter (zero synth)."""
-        n = int(0.55 * sr)
-        t = np.arange(n, dtype=np.float32) / sr
-        f_pop = 115.0 + 340.0 * np.exp(-t * 75.0)
-        pop = np.sin(2.0 * np.pi * np.cumsum(f_pop) / sr) * np.exp(-t * 48.0) * 0.90
-        nz = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
-        burst = np.diff(nz, prepend=0.0) * np.exp(-t * 22.0) * 0.52
-        rustle = np.convolve(np.diff(nz, prepend=0.0), np.ones(5, dtype=np.float32) / 5.0, mode="same") * np.exp(-t * 7.5) * 0.28
-        sig = (pop + burst + rustle) * np.minimum(1.0, t / 0.001)
-        sig = sig / max(1e-4, float(np.max(np.abs(sig))))
-        return sig * vel
-
-    # --- ACT 1 (0.0s - 1.1s): 3D Card Flip Whoosh + Matte Card Land + Crisp Mouse Drag & Lock Click ---
-    mix_stereo_sweep(0.02, make_air_whoosh(0.42, band_lp=22, gain=0.68), -0.70, 0.35)
-    mix(0.24, make_card_snap_pop(0.76), pan=0.0)
-    mix(0.46 / (spd / 1.28), make_real_mouse_click(0.58, double_release=True), pan=-0.30)
-    mix(0.74 / (spd / 1.28), make_real_mouse_click(0.66, double_release=True), pan=0.18)
-    mix(0.84 / (spd / 1.28), make_woody_ui_pop(0.62, pitch_mult=1.22), pan=0.22)
-
-    # --- ACT 2 (1.1s - 3.6s): Crisp Tactile Pixel-Block 'Tok!' Pops & Mouse Clicks (Zero Melody!) ---
+    # --- ACT 2 (1.1s - 3.6s): Real Studio Mouse Clicks + Subtle Matte UI Pops for 48-Cell Pixel Matrix ---
     t_pix0 = ACT_GATES["pixel"] / spd
     t_vec0 = ACT_GATES["vector"] / spd
-    n_pix = 22
+    n_pix = 20
     for i in range(n_pix):
         u = i / float(max(1, n_pix - 1))
         tt = t_pix0 + u * (t_vec0 - t_pix0 - 0.10) + float(rng.uniform(-0.015, 0.015))
-        pan = float(rng.uniform(-0.62, 0.62))
-        if i % 2 == 0:
-            mix(tt, make_woody_ui_pop(vel=0.58, pitch_mult=float(rng.uniform(0.92, 1.18))), pan=pan)
+        pan = float(rng.uniform(-0.58, 0.58))
+        r_var = float(rng.uniform(0.95, 1.08))
+        if i % 3 == 0:
+            play("ui_pop", tt, pan=pan, gain=0.46, rate=r_var)
+        elif i % 3 == 1:
+            play("mouse_click", tt, pan=pan, gain=0.68, rate=r_var)
         else:
-            mix(tt, make_real_mouse_click(vel=0.60, double_release=False), pan=pan)
+            play("ui_click", tt, pan=pan, gain=0.56, rate=r_var)
 
-    # --- ACT 3 (3.6s - 6.25s): Air Swish + Rapid Precision Mouse/Stylus Anchor Clicks ---
+    # --- ACT 3 (3.6s - 6.25s): Precision Stylus/Mouse Vector Anchor Ticks ---
     t_wavA = ACT_GATES["waveA"] / spd
-    mix_stereo_sweep(t_vec0 + 0.04, make_air_whoosh(0.44, band_lp=16, gain=0.52), -0.68, 0.68)
-    n_pen = 22
+    play("card_slide", t_vec0 + 0.03, pan=-0.40, gain=0.48, rate=1.12)
+    n_pen = 20
     for i in range(n_pen):
         tt = t_vec0 + (i / float(n_pen)) * (t_wavA - t_vec0 - 0.08) + float(rng.uniform(-0.012, 0.012))
-        mix(tt, make_real_mouse_click(vel=0.58, double_release=(i % 3 == 0)), pan=float(rng.uniform(-0.58, 0.58)))
+        pan = float(rng.uniform(-0.55, 0.55))
+        r_var = float(rng.uniform(0.96, 1.09))
+        if i % 2 == 0:
+            play("ui_tick", tt, pan=pan, gain=0.64, rate=r_var)
+        else:
+            play("mouse_click", tt, pan=pan, gain=0.62, rate=r_var)
 
-    # --- ACT 4 (6.25s - 11.9s): Camera Push/Pull Whooshes + Macro Card Snaps + Fast AI Cursor Clicks ---
+    # --- ACT 4 (6.25s - 11.9s): Lively Real Mouse/UI Click Flurry + Dual Macro Zoom Card Pop-Ups ---
     t_wavB = ACT_GATES["waveB"] / spd
     t_grade = ACT_GATES["grade"] / spd
-    mix_stereo_sweep(climax_t * 0.50, make_air_whoosh(0.64, band_lp=24, gain=0.60), -0.50, 0.50)
-    mix_stereo_sweep(climax_t * 0.74, make_air_whoosh(0.58, band_lp=20, gain=0.58), 0.50, -0.50)
+    play("card_slide", climax_t * 0.50, pan=-0.35, gain=0.54, rate=0.90)
+    play("card_slide", climax_t * 0.74, pan=0.35, gain=0.52, rate=1.08)
 
     t_cur = t_wavA + 0.08
     idx_c = 0
     while t_cur < t_grade - 0.10:
         in_surge = (t_cur >= t_wavB)
-        step_t = float(rng.uniform(0.075, 0.125)) if in_surge else float(rng.uniform(0.115, 0.175))
-        pan = float(rng.uniform(-0.72, 0.72))
-        if idx_c % 3 == 0:
-            mix(t_cur, make_woody_ui_pop(vel=0.56 if in_surge else 0.46, pitch_mult=float(rng.uniform(0.95, 1.25))), pan=pan)
+        step_t = float(rng.uniform(0.09, 0.14)) if in_surge else float(rng.uniform(0.13, 0.19))
+        pan = float(rng.uniform(-0.68, 0.68))
+        r_var = float(rng.uniform(0.94, 1.10))
+        g_lvl = 0.64 if in_surge else 0.52
+        kind = idx_c % 4
+        if kind == 0:
+            play("mouse_click", t_cur, pan=pan, gain=g_lvl, rate=r_var)
+        elif kind == 1:
+            play("ui_tick", t_cur, pan=pan, gain=g_lvl * 0.92, rate=r_var)
+        elif kind == 2:
+            play("ui_click", t_cur, pan=pan, gain=g_lvl * 0.85, rate=r_var)
         else:
-            mix(t_cur, make_real_mouse_click(vel=0.60 if in_surge else 0.48, double_release=False), pan=pan)
+            play("mouse_release", t_cur, pan=pan, gain=g_lvl * 0.75, rate=r_var)
         t_cur += step_t
         idx_c += 1
 
-    # 2 Unmistakable Glossy Macro Zoom Card Pop-Up Snaps
-    for z_off, z_pan in ((0.25, -0.55), (1.05, 0.55)):
+    # 2 Clean Real Card-Slide + UI Pop-Ups for Macro Zoom Cards
+    for z_idx, z_off, z_pan in ((0, 0.25, -0.52), (1, 1.05, 0.52)):
         tz = (ACT_GATES["waveB"] + z_off) / spd
-        mix(tz - 0.09, make_air_whoosh(0.22, band_lp=14, gain=0.56), pan=z_pan)
-        mix(tz + 0.02, make_card_snap_pop(0.78), pan=z_pan)
+        play("card_slide", tz - 0.05, pan=z_pan, gain=0.58, rate=1.05 + z_idx * 0.08)
+        play("ui_pop", tz + 0.02, pan=z_pan, gain=0.66, rate=1.02 + z_idx * 0.08)
 
-    # --- ACT 5 (11.88s - 13.37s): Panning Air Scan Sweep + Crisp Mechanical Keyboard Typing ---
-    scan_dur = max(0.85, climax_t - t_grade)
-    mix_stereo_sweep(t_grade, make_air_whoosh(scan_dur, band_lp=15, gain=0.58), -0.82, 0.82)
+    # --- ACT 5 (11.88s - 13.37s): Clean Card Slide + Real Physical Key Clicks for Typewriter Title ---
+    play("card_slide", t_grade, pan=-0.55, gain=0.56, rate=0.86)
+    play("card_slide", t_grade + 0.45, pan=0.45, gain=0.46, rate=1.04)
     t_type = t_grade + 0.22 / spd
-    for k in range(15):
+    for k in range(14):
         if t_type < climax_t - 0.06:
-            mix(t_type, make_mech_key(vel=0.64), pan=-0.38 + (k / 15.0) * 0.48)
-        t_type += float(rng.uniform(0.050, 0.078))
+            play("key_click", t_type, pan=-0.35 + (k / 14.0) * 0.45, gain=0.64, rate=float(rng.uniform(0.95, 1.08)))
+        t_type += float(rng.uniform(0.052, 0.082))
 
-    # --- ACT 6 CLIMAX (13.37s): Authentic DSLR Mechanical Shutter ('KA-CHIK!') + Confetti Pop ---
-    mix(climax_t - 0.02, make_dslr_shutter(vel=0.90), pan=0.0)
-    mix(climax_t + 0.03, make_confetti_pop(vel=0.72), pan=0.0)
+    # --- ACT 6 CLIMAX (13.37s): Real Mechanical Double-Blade Camera Shutter + Subtle Confetti Pop ---
+    play("shutter_a", climax_t - 0.02, pan=0.0, gain=0.88, rate=1.04)
+    play("shutter_b", climax_t + 0.028, pan=0.0, gain=0.78, rate=1.08)
+    play("ui_pop", climax_t + 0.07, pan=0.0, gain=0.52, rate=1.12)
 
-    # Soft transient-preserving limiter (keeps clicks loud & punchy without squashing quiet hits!)
-    L = np.tanh(L * 1.15) * 0.92
-    R = np.tanh(R * 1.15) * 0.92
+    L = np.tanh(L * 1.06) * 0.92
+    R = np.tanh(R * 1.06) * 0.92
     fade_n = min(int(0.5 * sr), n_total // 4)
     if fade_n > 0:
         ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
@@ -704,8 +634,8 @@ def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dic
                     "-t", f"{float(cfg['duration']):.3f}",
                     "-filter_complex",
                     (
-                        f"[0:a]aresample=48000,volume=0.58,afade=t=in:st=0:d=0.10,afade=t=out:st={fade_out_st:.2f}:d=1.5[bgm];"
-                        f"[1:a]aresample=48000,volume=1.35[sfx];"
+                        f"[0:a]aresample=48000,volume=0.72,afade=t=in:st=0:d=0.10,afade=t=out:st={fade_out_st:.2f}:d=1.5[bgm];"
+                        f"[1:a]aresample=48000,volume=0.95[sfx];"
                         f"[bgm][sfx]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]"
                     ),
                     "-map", "[out]",
