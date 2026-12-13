@@ -1177,6 +1177,8 @@ class XmasGridPopRenderer:
         self.layout = self._compute_layout()
 
         self.bg_gradient = self._build_bg_backdrop()
+        self.bg_gradient_blur = self._build_bg_blurred(self.bg_gradient)
+        self.bg_blur_t = 0.0
         bg_mid = tuple(float(v) for v in self.bg_gradient.mean(axis=(0, 1)))
         gl_r, gl_g, gl_b, gl_a = self.theme["gridLine"]
         self.grid_col_blended = tuple(int(round(gl_c * gl_a + bg_mid[i] * (1.0 - gl_a))) for i, gl_c in enumerate((gl_r, gl_g, gl_b)))
@@ -1189,7 +1191,7 @@ class XmasGridPopRenderer:
         self.photo_px = np.asarray(self.src_img.resize((self.pw_px, self.ph_px), Image.Resampling.LANCZOS), dtype=np.uint8)
         self.reveal_buf = np.zeros((self.ph_px, self.pw_px, 3), dtype=np.uint8)
         self.reveal_mask = np.zeros((self.ph_px, self.pw_px), dtype=bool)
-        self.shadow_photo = self._build_drop_shadow(self.pw_px, self.ph_px, 32, 14, 0.34)
+        self.shadow_photo = self._build_drop_shadow(self.pw_px, self.ph_px, 34, 15, 0.40)
 
         self.stage_margin = int(round(max(self.pw_px, self.ph_px) * 0.025)) + 6
         self.stage_sx0 = max(0, self.px_px - self.stage_margin)
@@ -1366,6 +1368,25 @@ class XmasGridPopRenderer:
             _draw_circle_aa(out, int(rng.integers(12, w - 12)), int(rng.integers(60, h - 24)), float(rng.uniform(1.0, 2.4)), col, None, 1.0, float(rng.uniform(0.35, 0.85)))
         return out
 
+    def _build_bg_blurred(self, sharp_bg: np.ndarray) -> np.ndarray:
+        """Precompute silky f/1.8 shallow-DOF blurred backdrop + subtle depth vignette ONCE at init."""
+        h, w = sharp_bg.shape[:2]
+        scale_ref = min(w, h) / 1080.0
+        sigma = max(5.0, 13.5 * scale_ref)
+        if HAS_CV2:
+            blurred = cv2.GaussianBlur(sharp_bg, (0, 0), sigmaX=sigma, sigmaY=sigma).astype(np.float32)
+        else:
+            pil_b = Image.fromarray(sharp_bg, mode="RGB").filter(ImageFilter.GaussianBlur(radius=sigma))
+            blurred = np.asarray(pil_b, dtype=np.float32)
+        # Subtle optical depth-separation vignette so foreground photo & white snow cap pop cleanly
+        u = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+        v = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        r2 = np.clip(u * u * 0.75 + v * v * 0.85, 0.0, 1.5)
+        is_light = bool(self.theme.get("textDark", False))
+        # On light cream/tartan paper: soft warm depth pull (~0.98 center -> ~0.90 corners); on dark themes: subtle deepen
+        vig = (0.985 - 0.082 * (r2 / 1.5)) if is_light else (0.96 - 0.14 * (r2 / 1.5))
+        return np.clip(blurred * vig[:, :, None], 0.0, 255.0).astype(np.uint8)
+
     @staticmethod
     def _build_drop_shadow(w_px: int, h_px: int, blur_logical: int, off_y_logical: int, opacity: float) -> tuple[np.ndarray, int]:
         blur_px = int(round(blur_logical * 1.4))
@@ -1537,6 +1558,7 @@ class XmasGridPopRenderer:
         self.track_alpha = 0.0
         self.grade_sweep = {"active": False, "progress": 0.0, "done": False}
         self.final_blend = 0.0
+        self.bg_blur_t = 0.0
         self.phase_code = "01 // XMAS GRID"
         self.reveal_buf.fill(0)
         self.reveal_mask.fill(False)
@@ -1822,6 +1844,17 @@ class XmasGridPopRenderer:
 
         active_track = st >= ACT_GATES["vector"] + 0.5 and not self.grade_sweep["active"] and not self.grade_sweep["done"] and not self.complete
         self.track_alpha += ((0.96 if active_track else 0.0) - self.track_alpha) * min(1.0, dt * (4.5 if active_track else 8.0))
+
+        # Smooth cinema rack-focus (Sharp background at opening -> silky shallow-DOF bokeh once foreground poster appears!)
+        if not self.artboard["styled"]:
+            target_blur = 0.0
+        elif st < ACT_GATES["waveA"]:
+            target_blur = 0.78
+        elif st < ACT_GATES["grade"]:
+            target_blur = 1.0
+        else:
+            target_blur = 0.88
+        self.bg_blur_t += (target_blur - self.bg_blur_t) * min(1.0, dt * 2.5)
 
         for zc in self.zoom_cards:
             if zc["vis"] and zc["popP"] < 1.0:
@@ -2287,19 +2320,33 @@ class XmasGridPopRenderer:
                 pulse = 0.45 + 0.55 * abs(math.sin(t * 2.6 + k * 1.1))
                 _draw_vector_sparkle(frame, sx, sy, 9.0 + 4.0 * pulse, (255, 232, 168), 0.72 * pulse)
 
-        # 3. Falling 3D Parallax Snowflakes (theme-tinted so light cream/tartan paper stays crisp!)
+        # 3. Falling 3D Parallax Snowflakes behind poster (crisp crystals at opening -> soft optical snow bokeh during rack-focus!)
         snow_pri = self.theme.get("snowPrimary", WHITE)
         snow_sec = self.theme.get("snowSecondary", WHITE)
         is_light_bg = bool(self.theme.get("textDark", False))
+        blur_t = clamp(self.bg_blur_t, 0.0, 1.0)
         for sf in self.snowflakes:
             sx = (sf["x0"] + math.sin(t * sf["sway_f"] + sf["phase"]) * sf["sway_a"]) % self.vid_w
             sy = (sf["y0"] + t * sf["vy"]) % self.vid_h
             scol = snow_sec if (sf["phase"] > 3.14) else snow_pri
             al_mult = 1.12 if is_light_bg else 1.0
-            if sf["crystal"]:
-                _draw_vector_snowflake(frame, sx, sy, sf["size"], t * sf["rot_v"] + sf["phase"], scol, 1.6 if is_light_bg else 1.5, min(0.95, sf["alpha"] * al_mult))
+            if blur_t < 0.35:
+                # Sharp optical focus on background snowflakes during opening before foreground emerges
+                sharp_a = min(0.95, sf["alpha"] * al_mult * (1.0 - blur_t * 0.45))
+                if sf["crystal"]:
+                    _draw_vector_snowflake(frame, sx, sy, sf["size"], t * sf["rot_v"] + sf["phase"], scol, 1.6 if is_light_bg else 1.5, sharp_a)
+                else:
+                    _draw_circle_aa(frame, sx, sy, sf["size"], scol, None, 1.0, sharp_a * 0.88)
             else:
-                _draw_circle_aa(frame, sx, sy, sf["size"], scol, None, 1.0, min(0.90, sf["alpha"] * 0.88 * al_mult))
+                # Silky out-of-focus snow bokeh discs behind the razor-sharp foreground poster!
+                bokeh_r = max(5, int(round(sf["size"] * (0.68 + 0.38 * blur_t))))
+                if is_light_bg:
+                    # Soft pastel translucent bokeh disc on light cream/tartan paper
+                    _draw_circle_aa(frame, sx, sy, bokeh_r * 0.62, scol, None, 1.0, sf["alpha"] * 0.30 * (1.0 - 0.15 * blur_t))
+                    _draw_circle_aa(frame, sx, sy, bokeh_r * 0.34, scol, None, 1.0, sf["alpha"] * 0.24)
+                else:
+                    glow = self.stamps.radial_glow(scol, bokeh_r)
+                    _add_glow_onto_rgb(frame, glow, int(round(sx - glow.shape[1] * 0.5)), int(round(sy - glow.shape[0] * 0.5)), sf["alpha"] * 0.48)
 
     def _render_fg_holiday_decor(self, frame: np.ndarray, fg_dx: int = 0, fg_dy: int = 0, yaw_deg: float = 0.0) -> None:
         """Render Foreground Parallax Layer: top pine garland, glowing bulbs, swaying bauble, corner stickers & margin snow."""
@@ -2395,7 +2442,15 @@ class XmasGridPopRenderer:
             _blend_rgba_onto_rgb(frame, sh_arr[sh_pad:mid_end, r_start:, :], sx + r_start, sy + sh_pad)
 
     def render_frame(self) -> np.ndarray:
-        frame = self.bg_gradient.copy()
+        bw = clamp(self.bg_blur_t, 0.0, 1.0)
+        if bw <= 0.005:
+            frame = self.bg_gradient.copy()
+        elif bw >= 0.995:
+            frame = self.bg_gradient_blur.copy()
+        elif HAS_CV2:
+            frame = cv2.addWeighted(self.bg_gradient_blur, bw, self.bg_gradient, 1.0 - bw, 0)
+        else:
+            frame = np.clip(self.bg_gradient_blur.astype(np.float32) * bw + self.bg_gradient.astype(np.float32) * (1.0 - bw), 0.0, 255.0).astype(np.uint8)
         motion_mode = str(self.cfg.get("motion", "3d") or "3d").strip().lower()
         self._render_bg_layer(frame)
         if motion_mode == "flat":

@@ -1608,13 +1608,14 @@
     // Signature 3D Perspective Digital Grid Room Backdrop (matches 00:00 / 00:04 / 00:08 of reference!)
     renderPerspectiveGridBackdrop(ctx, W, H, theme) {
       const style = theme.bgStyle || "cream";
+      const blurPx = (this.artboard && this.artboard.styled) ? Math.min(6.0, Math.max(0, (this.time - 1.0) * 4.5)) : 0;
+      ctx.save();
+      if (blurPx > 0.25 && "filter" in ctx) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
       const bg = ctx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, theme.bgA);
       bg.addColorStop(1, theme.bgB);
       ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-
-      ctx.save();
+      ctx.fillRect(-16, -16, W + 32, H + 32);
       if (style === "cream") {
         // Minimalist Scandinavian editorial dot matrix + double pine/gold border
         ctx.fillStyle = "rgba(138, 164, 146, 0.65)";
@@ -1702,6 +1703,8 @@
         ctx.arc(sx, sy, 1.4 + (s % 3) * 0.7, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+      ctx.save();
       ctx.strokeStyle = "rgba(32, 68, 52, 0.72)";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
