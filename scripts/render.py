@@ -1,0 +1,885 @@
+#!/usr/bin/env python3
+"""Single-command fixed renderer for Christmas GridPop Motion Poster.
+
+Pure local offline video & holiday audio renderer with zero external network calls:
+- Reads inline JSON via --config-json (or --config / --image shorthand)
+- Normalizes source photo orientation & resolution
+- Synthesizes deterministic 128 BPM Christmas Electro-Chime + Sleigh-Bell + Celesta WAV track
+- Emits a 100% offline HyperFrames HTML/Canvas2D bundle (bundle/index.html + assets/)
+- Directly renders 60fps H.264 + AAC MP4 (outputs/final.mp4) and 6-frame QA sheet (work/qa_keyframes.png)
+"""
+from __future__ import annotations
+
+import argparse
+import array
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import wave
+
+try:
+    import numpy as np  # type: ignore
+    HAS_NUMPY = True
+except Exception:
+    HAS_NUMPY = False
+
+try:
+    from PIL import Image, ImageOps  # type: ignore
+    HAS_PIL = True
+except Exception:
+    HAS_PIL = False
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+SKILL_ROOT = SCRIPT_DIR.parent
+ENGINE_JS = SKILL_ROOT / "assets" / "js" / "xmas-gridpop-engine.js"
+FONTS_DIR = SKILL_ROOT / "assets" / "fonts"
+
+ALLOWED_MODES = {"xmas", "gridpop", "polaroid"}
+ALLOWED_THEMES = {"auto", "velvet", "pine", "frost", "cocoa"}
+ALLOWED_AUDIO = {"xmas", "electro", "sfx", "mute"}
+ALLOWED_ASPECTS = {"auto", "9:16", "1:1", "16:9"}
+ALLOWED_DENSITIES = {"fast", "balanced", "cinema"}
+ALLOWED_RENDERERS = {"auto", "python", "hyperframes"}
+ALLOWED_TOP_KEYS = {
+    "source", "image", "mode", "theme", "audio", "aspect", "density",
+    "title", "subtitle", "fps", "duration", "hold_seconds", "speed",
+    "seed", "show_names", "focal_point", "date_str", "renderer",
+}
+
+ACT_GATES = {
+    "boot": 0.0,
+    "pixel": 1.4,
+    "vector": 4.6,
+    "waveA": 8.0,
+    "waveB": 10.4,
+    "waveC": 13.0,
+    "grade": 15.2,
+}
+
+
+class RenderError(ValueError):
+    def __init__(self, code: str, message: str, remedy: str = "", details: dict | None = None):
+        self.code = code
+        self.message = message
+        self.remedy = remedy
+        self.details = details or {}
+        super().__init__(f"{code}: {message}" + (f" {remedy}" if remedy else ""))
+
+
+def artifact_relative_path(path: Path) -> str | None:
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def stage_source_photo(src_path: Path, assets_dir: Path) -> tuple[str, int, int]:
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    if HAS_PIL:
+        try:
+            with Image.open(src_path) as im:
+                im = ImageOps.exif_transpose(im)
+                w, h = im.size
+                max_side = max(w, h)
+                if max_side > 2400:
+                    scale = 2400.0 / max_side
+                    lanczos = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+                    im = im.resize((max(2, int(round(w * scale))), max(2, int(round(h * scale)))), lanczos)
+                    w, h = im.size
+                has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+                if has_alpha:
+                    out_name = "photo.png"
+                    im.convert("RGBA").save(assets_dir / out_name, format="PNG", optimize=True)
+                else:
+                    out_name = "photo.jpg"
+                    im.convert("RGB").save(assets_dir / out_name, format="JPEG", quality=94, subsampling=0)
+                return out_name, int(w), int(h)
+        except Exception:
+            pass
+    ext = src_path.suffix.lower() if src_path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif") else ".jpg"
+    out_name = f"photo{ext}"
+    shutil.copy2(src_path, assets_dir / out_name)
+    return out_name, 1080, 1440
+
+
+def resolve_canvas_size(aspect: str, img_w: int, img_h: int) -> tuple[int, int]:
+    if aspect == "9:16":
+        return 1080, 1920
+    if aspect == "1:1":
+        return 1080, 1080
+    if aspect == "16:9":
+        return 1920, 1080
+    if img_h > img_w * 1.05:
+        return 1080, 1920
+    if img_w > img_h * 1.15:
+        return 1920, 1080
+    return 1080, 1080
+
+
+# ---------------------------------------------------------------------------
+# Procedural 128 BPM Christmas Sleigh-Bell + Celesta Electro Audio Synthesizer
+# ---------------------------------------------------------------------------
+
+def _mtof(midi: float) -> float:
+    return 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+
+def synthesize_xmas_audio_wav(wav_path: Path, mode: str, duration: float, seed: int = 20261225) -> None:
+    """Synthesize a sparkling 44.1kHz 16-bit stereo Christmas Electro-Bell WAV track."""
+    sr = 44100
+    n_total = max(sr, int(round(duration * sr)))
+    if HAS_NUMPY:
+        _synth_xmas_numpy(wav_path, mode, duration, sr, n_total, seed)
+    else:
+        _synth_xmas_stdlib(wav_path, mode, duration, sr, n_total, seed)
+
+
+def _synth_xmas_numpy(wav_path: Path, mode: str, duration: float, sr: int, n_total: int, seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    L = np.zeros(n_total, dtype=np.float32)
+    R = np.zeros(n_total, dtype=np.float32)
+
+    def mix(t0: float, sig: np.ndarray, pan: float = 0.0, gain: float = 1.0) -> None:
+        i0 = int(round(t0 * sr))
+        if i0 >= n_total or len(sig) == 0:
+            return
+        s0 = 0
+        if i0 < 0:
+            s0 = -i0
+            i0 = 0
+        rem = min(len(sig) - s0, n_total - i0)
+        if rem <= 0:
+            return
+        p = max(-1.0, min(1.0, pan))
+        gl = gain * math.cos((p + 1.0) * math.pi * 0.25)
+        gr = gain * math.sin((p + 1.0) * math.pi * 0.25)
+        seg = sig[s0 : s0 + rem]
+        L[i0 : i0 + rem] += seg * gl
+        R[i0 : i0 + rem] += seg * gr
+
+    def make_kick(vel: float) -> np.ndarray:
+        n = int(0.18 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        freq = 44.0 + 78.0 * np.exp(-t * 36.0)
+        phase = 2.0 * np.pi * np.cumsum(freq) / sr
+        env = np.minimum(1.0, t / 0.003) * np.exp(-t * 15.0)
+        click = np.exp(-t * 130.0) * 0.22
+        return (np.sin(phase) * env + click * np.sin(2.0 * np.pi * 880.0 * t)) * vel
+
+    def make_sleigh_bell(vel: float, dur: float = 0.14) -> np.ndarray:
+        """Crisp shimmering metallic sleigh-bell jingle burst."""
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        # Metallic jingle partials + fine rattle modulation
+        ratt = 0.68 + 0.32 * np.sin(2.0 * np.pi * 34.0 * t)
+        bell = (
+            np.sin(2.0 * np.pi * 6240.0 * t) * 0.34
+            + np.sin(2.0 * np.pi * 8420.0 * t) * 0.28
+            + np.sin(2.0 * np.pi * 10850.0 * t) * 0.20
+            + np.sin(2.0 * np.pi * 13100.0 * t) * 0.12
+        )
+        noise = rng.uniform(-1.0, 1.0, size=n).astype(np.float32)
+        hp = np.diff(noise, prepend=0.0) * 0.25
+        env = np.minimum(1.0, t / 0.004) * np.exp(-t / max(0.02, dur * 0.36))
+        return (bell * ratt + hp) * env * vel * 0.42
+
+    def make_celesta(freq: float, vel: float, dur: float = 0.42) -> np.ndarray:
+        """Sparkling music-box / celesta bell tone using glass-bar harmonic ratios."""
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        sig = (
+            np.sin(2.0 * np.pi * freq * t) * np.exp(-t * 6.5) * 0.65
+            + np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t * 11.0) * 0.24
+            + np.sin(2.0 * np.pi * (freq * 3.98) * t) * np.exp(-t * 22.0) * 0.14
+            + np.sin(2.0 * np.pi * (freq * 5.42) * t) * np.exp(-t * 36.0) * 0.07
+        )
+        atk = np.minimum(1.0, t / 0.0025)
+        return sig * atk * vel
+
+    def make_bass(freq: float, vel: float, dur: float = 0.22) -> np.ndarray:
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        env = np.minimum(1.0, t / 0.005) * np.exp(-t / max(0.05, dur * 0.65))
+        sig = np.sin(2.0 * np.pi * freq * t) * 0.72 + np.sin(4.0 * np.pi * freq * t) * 0.22 + np.sin(6.0 * np.pi * freq * t) * 0.06
+        return sig * env * vel * 0.78
+
+    def add_warm_chord(t0: float, midis: list[float], vel: float, dur: float) -> None:
+        n = int(dur * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        env = np.minimum(1.0, t / 0.015) * np.exp(-t / max(0.08, dur * 0.65))
+        out_l = np.zeros(n, dtype=np.float32)
+        out_r = np.zeros(n, dtype=np.float32)
+        for idx, m in enumerate(midis):
+            f = _mtof(m)
+            w = np.sin(2.0 * np.pi * f * t) * 0.6 + np.sin(2.0 * np.pi * (f * 2.0) * t) * 0.18 * np.exp(-t * 4.5)
+            det = np.sin(2.0 * np.pi * (f * 1.003) * t) * 0.35
+            if idx % 2 == 0:
+                out_l += w
+                out_r += det
+            else:
+                out_l += det
+                out_r += w
+        scale = vel / max(1.0, math.sqrt(len(midis)))
+        i0 = int(round(t0 * sr))
+        rem = min(n, n_total - i0)
+        if i0 >= 0 and rem > 0:
+            L[i0 : i0 + rem] += out_l[:rem] * env[:rem] * scale
+            R[i0 : i0 + rem] += out_r[:rem] * env[:rem] * scale
+
+    def add_ui_click(t0: float, pan: float, pitch_hz: float = 1320.0, vel: float = 0.14) -> None:
+        n = int(0.028 * sr)
+        t = np.arange(n, dtype=np.float32) / sr
+        sig = np.sin(2.0 * np.pi * pitch_hz * t) * np.exp(-t * 145.0)
+        mix(t0, sig * vel, pan=pan)
+
+    def add_shutter_resolve(t0: float) -> None:
+        # Tactile camera shutter click
+        for dt_c, freq in ((0.0, 2200.0), (0.042, 1650.0)):
+            n = int(0.024 * sr)
+            t = np.arange(n, dtype=np.float32) / sr
+            sig = (rng.uniform(-1.0, 1.0, size=n).astype(np.float32) * 0.45 + np.sin(2.0 * np.pi * freq * t) * 0.55) * np.exp(-t * 150.0)
+            mix(t0 + dt_c, sig * 0.34, pan=0.0)
+        # Lush Cmaj9 festive celesta + sleigh bell finale shimmer!
+        mix(t0 + 0.03, make_sleigh_bell(0.55, dur=0.55), pan=0.0)
+        add_warm_chord(t0 + 0.05, [60, 64, 67, 71, 74], 0.24, 1.85)
+        for idx, m in enumerate([72, 76, 79, 83, 86, 88]):
+            mix(t0 + 0.06 + idx * 0.045, make_celesta(_mtof(m), 0.17, dur=1.25), pan=(idx - 2.5) * 0.28)
+
+    if mode in ("xmas", "electro"):
+        bpm = 128.0
+        step_dur = 60.0 / bpm / 4.0  # 16th note = 0.1171875s
+        # Joyful modern holiday C-major progression: Cmaj7 -> G6 -> Am7 -> Fmaj7
+        roots = [48, 43, 45, 41]
+        chord_voicings = [
+            [60, 64, 67, 71],  # Cmaj7
+            [59, 62, 67, 72],  # G6/Gadd4
+            [60, 64, 67, 69],  # Am7
+            [60, 64, 65, 69],  # Fmaj7
+        ]
+        # Original sparkling holiday celesta motif (bright pentatonic bells)
+        bell_melodies = [
+            [79, 84, 83, 79, 76, 79, 84, 88],
+            [86, 83, 79, 83, 86, 88, 86, 83],
+            [84, 81, 79, 81, 84, 88, 86, 84],
+            [81, 84, 88, 86, 84, 81, 79, 81],
+        ]
+
+        t_end_beat = min(duration - 1.9, 17.2)
+        step_idx = 0
+        while True:
+            st = step_idx * step_dur
+            if st >= t_end_beat:
+                break
+            step = step_idx % 16
+            bar = (step_idx // 16) % 4
+            root = roots[bar]
+            voicing = chord_voicings[bar]
+            mel = bell_melodies[bar]
+
+            if st < ACT_GATES["pixel"]:
+                tier = 0
+            elif st < ACT_GATES["vector"]:
+                tier = 1
+            elif st < ACT_GATES["waveB"]:
+                tier = 2
+            elif st < ACT_GATES["grade"]:
+                tier = 3
+            else:
+                tier = 1
+
+            # Four-on-the-floor warm holiday kick
+            if step % 4 == 0:
+                mix(st, make_kick(0.32 if tier == 3 else (0.24 if tier >= 1 else 0.16)), pan=0.0)
+            if tier >= 2 and step == 14:
+                mix(st, make_kick(0.18), pan=0.0)
+
+            # Metallic Sleigh-Bell shaker driving the Christmas bounce!
+            if step % 2 == 0:
+                vel_b = (0.38 if step % 4 == 2 else 0.20) * (1.2 if tier == 3 else (0.95 if tier >= 1 else 0.65))
+                mix(st, make_sleigh_bell(vel_b, dur=0.14 if step % 4 == 2 else 0.085), pan=0.18 if (step % 4 == 2) else -0.14)
+
+            # Sub-bass bounce
+            if tier >= 1 and step in (0, 6, 8, 12, 14):
+                oct_up = 12 if step in (6, 14) else 0
+                mix(st, make_bass(_mtof(root + oct_up), 0.25 if tier == 3 else 0.19, 0.20), pan=0.0)
+
+            # Warm holiday chord pads
+            if tier >= 1 and step == 0:
+                add_warm_chord(st, voicing, 0.15 if tier == 3 else 0.11, 0.95)
+            elif tier >= 2 and step == 10:
+                add_warm_chord(st, voicing, 0.10, 0.42)
+
+            # Sparkling Celesta / Music-Box Bell arpeggio
+            if step % 2 == 0 and (tier >= 1 or step in (0, 4, 8, 12)):
+                note_m = mel[(step // 2) % len(mel)]
+                b_vel = (0.20 if tier == 3 else 0.14) * (1.15 if step % 4 == 0 else 0.85)
+                mix(st, make_celesta(_mtof(note_m), b_vel, dur=0.45), pan=math.sin(step_idx * 0.55) * 0.48)
+
+            step_idx += 1
+
+        # Ascending Starlight Harp / Celesta Glissando during Act 5 Clarity Scan (15.2s - 16.9s)!
+        gliss_notes = [72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96]
+        for idx, m in enumerate(gliss_notes):
+            gt = ACT_GATES["grade"] + 0.08 + idx * 0.135
+            if gt < duration - 1.2:
+                mix(gt, make_celesta(_mtof(m), 0.20, dur=0.85), pan=-0.55 + (idx / float(len(gliss_notes) - 1)) * 1.1)
+        mix(ACT_GATES["grade"] + 0.15, make_sleigh_bell(0.45, dur=0.48), pan=0.0)
+
+    # Subtle tactile UI foley clicks across pixel matrix & macro popups
+    for i in range(28):
+        add_ui_click(ACT_GATES["pixel"] + i * 0.105, pan=-0.5 + (i % 7) * 0.16, pitch_hz=1180.0 + (i % 5) * 140.0, vel=0.10 if mode != "sfx" else 0.20)
+    for t_pop, p_pan in ((ACT_GATES["waveB"] + 0.30, -0.4), (ACT_GATES["waveB"] + 1.10, 0.4)):
+        mix(t_pop, make_celesta(_mtof(88), 0.24, dur=0.5), pan=p_pan)
+        mix(t_pop, make_sleigh_bell(0.32, dur=0.22), pan=p_pan)
+
+    # Final Act 6 Shutter + Festive Bell Chord Resolve
+    add_shutter_resolve(min(duration - 1.9, 17.42))
+
+    # Soft fade-out & master limiter
+    fade_n = min(int(0.45 * sr), n_total // 4)
+    if fade_n > 0:
+        ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+        L[-fade_n:] *= ramp
+        R[-fade_n:] *= ramp
+
+    peak = max(float(np.max(np.abs(L))), float(np.max(np.abs(R))), 1e-5)
+    if peak > 0.90:
+        sc = 0.90 / peak
+        L *= sc
+        R *= sc
+    L = np.tanh(L * 1.04)
+    R = np.tanh(R * 1.04)
+
+    inter = np.empty(n_total * 2, dtype=np.int16)
+    inter[0::2] = np.clip(L * 32767.0, -32767, 32767).astype(np.int16)
+    inter[1::2] = np.clip(R * 32767.0, -32767, 32767).astype(np.int16)
+
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(inter.tobytes())
+
+
+def _synth_xmas_stdlib(wav_path: Path, mode: str, duration: float, sr: int, n_total: int, seed: int) -> None:
+    """Zero-dependency stdlib fallback Christmas chime synthesizer."""
+    buf = [0.0] * n_total
+    prng = random.Random(seed)
+
+    def add_bell(t0: float, freq: float, vel: float, dur: float) -> None:
+        i0 = int(round(t0 * sr))
+        n = min(int(dur * sr), n_total - i0)
+        if i0 < 0 or n <= 0:
+            return
+        w1 = 2.0 * math.pi * freq / sr
+        for k in range(n):
+            t = k / float(sr)
+            env = min(1.0, t / 0.003) * math.exp(-t * 7.0)
+            buf[i0 + k] += (math.sin(w1 * k) * 0.72 + math.sin(w1 * 2.0 * k) * 0.25) * env * vel
+
+    if mode in ("xmas", "electro"):
+        step_dur = 60.0 / 128.0 / 2.0
+        notes = [79, 84, 83, 79, 76, 79, 84, 88, 86, 83, 79, 83, 84, 81, 79, 81]
+        idx = 0
+        while idx * step_dur < min(duration - 1.8, 17.1):
+            add_bell(idx * step_dur, _mtof(notes[idx % len(notes)]), 0.16, 0.35)
+            idx += 1
+    for m in (72, 76, 79, 83, 86):
+        add_bell(min(duration - 1.9, 17.42), _mtof(m), 0.12, 1.3)
+
+    peak = max((abs(v) for v in buf), default=1.0)
+    sc = (0.88 / peak) if peak > 0.88 else 1.0
+    pcm = array.array("h")
+    for v in buf:
+        iv = int(max(-32767, min(32767, round(v * sc * 32767.0))))
+        pcm.append(iv)
+        pcm.append(iv)
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+
+# ---------------------------------------------------------------------------
+# Offline HyperFrames Bundle Builder & Direct FFmpeg Renderer
+# ---------------------------------------------------------------------------
+
+def build_hyperframes_bundle(bundle_dir: Path, src_path: Path, cfg: dict) -> dict:
+    if not ENGINE_JS.is_file():
+        raise RenderError("ENGINE_MISSING", f"Canvas engine script not found: {ENGINE_JS}")
+
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir = bundle_dir / "assets"
+    js_dir = assets_dir / "js"
+    js_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ENGINE_JS, js_dir / "xmas-gridpop-engine.js")
+
+    photo_name, img_w, img_h = stage_source_photo(src_path, assets_dir)
+    vid_w, vid_h = resolve_canvas_size(cfg["aspect"], img_w, img_h)
+
+    audio_rel = None
+    if cfg["audio"] != "mute":
+        wav_path = assets_dir / "audio.wav"
+        synthesize_xmas_audio_wav(wav_path, cfg["audio"], cfg["duration"], cfg["seed"])
+        audio_rel = "assets/audio.wav"
+
+    bundle_cfg = {
+        "imageSrc": f"assets/{photo_name}",
+        "fileName": src_path.name,
+        "mode": cfg["mode"],
+        "theme": cfg["theme"],
+        "audio": cfg["audio"],
+        "aspect": cfg["aspect"],
+        "density": cfg["density"],
+        "title": cfg["title"],
+        "subtitle": cfg["subtitle"],
+        "dateStr": cfg["date_str"],
+        "seed": cfg["seed"],
+        "showNames": cfg["show_names"],
+        "exitOnFinish": True,
+        "hideHud": True,
+        "speed": cfg["speed"],
+        "holdSec": cfg["hold_seconds"],
+        "duration": cfg["duration"],
+        "exportW": vid_w,
+        "exportH": vid_h,
+        "exportDpr": 2,
+        "hyperframes": True,
+    }
+    if cfg.get("focal_point"):
+        bundle_cfg["focalPoint"] = cfg["focal_point"]
+
+    audio_tag = f'\n  <audio id="bgm" src="{audio_rel}" data-start="0" data-duration="{cfg["duration"]:.2f}"></audio>' if audio_rel else ""
+    cfg_json = json.dumps(bundle_cfg, ensure_ascii=False).replace("</", "<\\/")
+    html_out = (
+        "<!doctype html>\n"
+        '<html lang="zh-CN">\n'
+        "<head>\n"
+        '<meta charset="utf-8" />\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n'
+        "<title>Christmas GridPop Motion Poster</title>\n"
+        "<style>\n"
+        "  * { box-sizing: border-box; margin: 0; padding: 0; }\n"
+        "  html, body { width: 100%; height: 100%; overflow: hidden; background: #14080c; }\n"
+        "  #root { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #14080c; overflow: hidden; }\n"
+        "  #stage { display: block; width: 100%; height: 100%; }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f'<div id="root" data-composition-id="xmas-gridpop" data-width="{vid_w}" data-height="{vid_h}" data-start="0" data-duration="{cfg["duration"]:.2f}">\n'
+        f'  <img id="source-photo" src="assets/{photo_name}" alt="" style="display:none" />\n'
+        f'  <canvas id="stage"></canvas>{audio_tag}\n'
+        "</div>\n"
+        f"<script>window.__XMAS_GRIDPOP_CONFIG__ = {cfg_json};</script>\n"
+        '<script src="assets/js/xmas-gridpop-engine.js"></script>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+    if "://" in html_out:
+        raise RenderError("EXTERNAL_URL_FORBIDDEN", "Generated offline bundle contained an external scheme.")
+
+    index_path = bundle_dir / "index.html"
+    index_path.write_text(html_out, encoding="utf-8")
+
+    hf_meta = {
+        "name": "xmas-gridpop",
+        "version": "1.0.0",
+        "entry": "index.html",
+        "width": vid_w,
+        "height": vid_h,
+        "fps": cfg["fps"],
+        "duration": cfg["duration"],
+    }
+    (bundle_dir / "hyperframes.json").write_text(json.dumps(hf_meta, indent=2), encoding="utf-8")
+
+    return {
+        "entry_html": index_path,
+        "audio_wav": (assets_dir / "audio.wav") if audio_rel else None,
+        "canvas": [vid_w, vid_h],
+        "source_size": [img_w, img_h],
+    }
+
+
+def locate_ffmpeg() -> str | None:
+    env_bin = os.environ.get("FFMPEG_BINARY") or os.environ.get("FFMPEG_PATH")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for cand in ("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg"):
+        if Path(cand).is_file():
+            return cand
+    try:
+        import imageio_ffmpeg  # type: ignore
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return exe
+    except Exception:
+        pass
+    return None
+
+
+def _render_mp4_with_python_engine(
+    src_staged: Path,
+    file_name: str,
+    vid_w: int,
+    vid_h: int,
+    cfg: dict,
+    audio_wav: Path | None,
+    final_mp4_path: Path,
+    qa_keyframes_path: Path,
+    ffmpeg_bin: str | None,
+) -> dict:
+    import xmas_engine as xe
+
+    with Image.open(src_staged) as im:
+        src_rgb = ImageOps.exif_transpose(im).convert("RGB")
+
+    engine = xe.XmasGridPopRenderer(src_rgb, vid_w, vid_h, cfg, FONTS_DIR, file_name=file_name)
+    fps = int(cfg["fps"])
+    dur = float(cfg["duration"])
+    total_frames = max(1, int(round(dur * fps)))
+
+    qa_times = [1.0, 3.6, 6.8, 11.8, 16.0, min(dur - 0.5, 18.7)]
+    qa_indices = {min(total_frames - 1, max(0, int(round(qt * fps)))): qt for qt in qa_times}
+    captured: list[tuple[float, str, "np.ndarray"]] = []
+
+    if ffmpeg_bin is None or cfg.get("renderer") == "hyperframes":
+        sim_steps = 0
+        dt_sim = 1.0 / 60.0
+        for qt in qa_times:
+            target_step = int(round(qt * 60.0))
+            while sim_steps < target_step:
+                engine.step(dt_sim)
+                sim_steps += 1
+            captured.append((qt, engine.phase_code, engine.render_frame()))
+        xe.save_keyframes_qa_sheet(qa_keyframes_path, captured)
+        return {"encoded": False, "theme": engine.theme["name"], "tasks_total": len(engine.tasks)}
+
+    final_mp4_path.parent.mkdir(parents=True, exist_ok=True)
+    ff_cmd = [
+        ffmpeg_bin, "-y",
+        "-loglevel", "error",
+        "-f", "rawvideo",
+        "-vcodec", "rawvideo",
+        "-s", f"{vid_w}x{vid_h}",
+        "-pix_fmt", "rgb24",
+        "-r", str(fps),
+        "-i", "-",
+    ]
+    if audio_wav is not None and audio_wav.is_file():
+        ff_cmd += ["-i", str(audio_wav), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    else:
+        ff_cmd += ["-an"]
+    ff_cmd += [
+        "-vcodec", "libx264",
+        "-preset", "veryfast",
+        "-crf", "18",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        str(final_mp4_path),
+    ]
+
+    ff_log_path = qa_keyframes_path.parent / "ffmpeg.log"
+    ff_log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(ff_log_path, "wb") as ff_err:
+        proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=ff_err)
+        assert proc.stdin is not None
+        dt_sim = 1.0 / 60.0
+        sim_steps = 0
+        try:
+            for f_idx in range(total_frames):
+                target_step = int(round((f_idx / float(fps)) * 60.0))
+                while sim_steps < target_step:
+                    engine.step(dt_sim)
+                    sim_steps += 1
+                rgb_frame = engine.render_frame()
+                if f_idx in qa_indices:
+                    captured.append((qa_indices[f_idx], engine.phase_code, rgb_frame.copy()))
+                proc.stdin.write(rgb_frame.tobytes())
+            proc.stdin.close()
+            ret = proc.wait()
+        except Exception as exc:
+            proc.kill()
+            raise RenderError("VIDEO_ENCODE_FAILED", f"FFmpeg video encoding failed: {exc}") from exc
+
+    if ret != 0 or not final_mp4_path.is_file() or final_mp4_path.stat().st_size < 1024:
+        err_msg = ff_log_path.read_text(encoding="utf-8", errors="replace")[-400:] if ff_log_path.is_file() else ""
+        raise RenderError("VIDEO_ENCODE_FAILED", f"FFmpeg exited with code {ret}: {err_msg}")
+
+    xe.save_keyframes_qa_sheet(qa_keyframes_path, captured)
+    return {
+        "encoded": True,
+        "theme": engine.theme["name"],
+        "tasks_total": len(engine.tasks),
+        "tasks_done": engine.done_count,
+        "complete": engine.complete,
+        "final_cursors": len(engine.cursors),
+    }
+
+
+def validate_and_normalize_config(raw: dict, base_dir: Path) -> tuple[dict, Path]:
+    if not isinstance(raw, dict):
+        raise RenderError("INVALID_CONFIG", "Config must be a JSON object.")
+    unknown = set(raw.keys()) - ALLOWED_TOP_KEYS
+    if unknown:
+        raise RenderError("INVALID_CONFIG", f"Unknown config keys: {sorted(unknown)}")
+
+    src_raw = str(raw.get("source") or raw.get("image") or "").strip()
+    if not src_raw:
+        raise RenderError("FILE_NOT_FOUND", "Missing required 'source' image path.", "Pass the local path to the input image.")
+    src_path = Path(src_raw).expanduser()
+    src_path = (base_dir / src_path).resolve() if not src_path.is_absolute() else src_path.resolve()
+    if not src_path.is_file():
+        raise RenderError("FILE_NOT_FOUND", f"Source image not found: {src_raw}", "Check the input image file path.")
+
+    mode = str(raw.get("mode", "xmas")).strip().lower()
+    if mode not in ALLOWED_MODES:
+        raise RenderError("INVALID_CONFIG", f"Invalid mode {mode!r}; expected one of {sorted(ALLOWED_MODES)}.")
+    if mode == "gridpop":
+        mode = "xmas"
+
+    theme = str(raw.get("theme", "auto")).strip().lower()
+    if theme not in ALLOWED_THEMES:
+        raise RenderError("INVALID_CONFIG", f"Invalid theme {theme!r}; expected one of {sorted(ALLOWED_THEMES)}.")
+
+    audio = str(raw.get("audio", "xmas")).strip().lower()
+    if audio not in ALLOWED_AUDIO:
+        raise RenderError("INVALID_CONFIG", f"Invalid audio {audio!r}; expected one of {sorted(ALLOWED_AUDIO)}.")
+
+    aspect = str(raw.get("aspect", "auto")).strip().lower()
+    if aspect not in ALLOWED_ASPECTS:
+        raise RenderError("INVALID_CONFIG", f"Invalid aspect {aspect!r}; expected one of {sorted(ALLOWED_ASPECTS)}.")
+
+    density = str(raw.get("density", "balanced")).strip().lower()
+    if density not in ALLOWED_DENSITIES:
+        raise RenderError("INVALID_CONFIG", f"Invalid density {density!r}; expected one of {sorted(ALLOWED_DENSITIES)}.")
+
+    renderer = str(raw.get("renderer", "auto")).strip().lower()
+    if renderer not in ALLOWED_RENDERERS:
+        raise RenderError("INVALID_CONFIG", f"Invalid renderer {renderer!r}; expected one of {sorted(ALLOWED_RENDERERS)}.")
+
+    fps = int(raw.get("fps", 60))
+    if not (24 <= fps <= 60):
+        raise RenderError("INVALID_CONFIG", f"fps must be 24..60, got {fps}.")
+
+    duration = float(raw.get("duration", 19.5))
+    if not (14.0 <= duration <= 24.0):
+        raise RenderError("INVALID_CONFIG", f"duration must be 14.0..24.0, got {duration}.")
+
+    focal_point = None
+    if raw.get("focal_point") is not None:
+        fp = raw["focal_point"]
+        if isinstance(fp, dict) and "nx" in fp and "ny" in fp:
+            focal_point = {"nx": max(0.1, min(0.9, float(fp["nx"]))), "ny": max(0.1, min(0.9, float(fp["ny"])))}
+
+    cfg = {
+        "mode": mode,
+        "theme": theme,
+        "audio": audio,
+        "aspect": aspect,
+        "density": density,
+        "title": str(raw.get("title", "") or "").strip()[:40],
+        "subtitle": str(raw.get("subtitle", "") or "").strip()[:60],
+        "fps": fps,
+        "duration": duration,
+        "hold_seconds": float(raw.get("hold_seconds", 1.8)),
+        "speed": float(raw.get("speed", 1.0)),
+        "seed": int(raw.get("seed", 20261225)),
+        "show_names": bool(raw.get("show_names", True)),
+        "date_str": str(raw.get("date_str", "") or "").strip() or datetime.now().strftime("%Y.12.25"),
+        "focal_point": focal_point,
+        "renderer": renderer,
+    }
+    return cfg, src_path
+
+
+def run_pipeline(cfg: dict, src_path: Path, out_dir: Path) -> tuple[dict, int]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bundle_dir = out_dir / "bundle"
+    work_dir = out_dir / "work"
+    outputs_dir = out_dir / "outputs"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+
+    bundle_meta = build_hyperframes_bundle(bundle_dir, src_path, cfg)
+    vid_w, vid_h = bundle_meta["canvas"]
+    qa_keyframes_path = work_dir / "qa_keyframes.png"
+    final_mp4_path = outputs_dir / "final.mp4"
+
+    staged_photo = bundle_dir / "assets" / ("photo.png" if (bundle_dir / "assets" / "photo.png").is_file() else "photo.jpg")
+    if not staged_photo.is_file():
+        staged_photo = src_path
+
+    ffmpeg_bin = locate_ffmpeg()
+    use_python_direct = (cfg.get("renderer", "auto") != "hyperframes") and HAS_PIL and HAS_NUMPY and (ffmpeg_bin is not None)
+
+    py_meta: dict = {"encoded": False}
+    if HAS_PIL and HAS_NUMPY:
+        py_meta = _render_mp4_with_python_engine(
+            staged_photo, src_path.name, vid_w, vid_h, cfg,
+            bundle_meta["audio_wav"], final_mp4_path, qa_keyframes_path,
+            ffmpeg_bin if use_python_direct else None,
+        )
+
+    if py_meta.get("encoded"):
+        report = {
+            "status": "success",
+            "artifact": {
+                "path": str(final_mp4_path),
+                "relative_path": artifact_relative_path(final_mp4_path),
+                "format": "mp4",
+                "canvas": [vid_w, vid_h],
+                "fps": cfg["fps"],
+                "duration": cfg["duration"],
+                "bytes": final_mp4_path.stat().st_size,
+            },
+            "qa": {
+                "keyframes_sheet": str(qa_keyframes_path),
+                "keyframes_relative_path": artifact_relative_path(qa_keyframes_path),
+            },
+            "bundle": {
+                "path": str(bundle_dir),
+                "relative_path": artifact_relative_path(bundle_dir),
+                "entry_html": str(bundle_meta["entry_html"]),
+            },
+            "composition": {
+                "mode": cfg["mode"],
+                "theme": py_meta.get("theme", cfg["theme"]),
+                "audio": cfg["audio"],
+                "aspect": cfg["aspect"],
+                "title": cfg["title"] or "MERRY & BRIGHT // DEC 25",
+                "source_size": bundle_meta["source_size"],
+            },
+            "checks": {
+                "external_network_urls": 0,
+                "offline_only": True,
+                "deterministic_seed": cfg["seed"],
+                "audio_wav_ready": bundle_meta["audio_wav"] is not None,
+                "tasks_done": py_meta.get("tasks_done"),
+                "tasks_total": py_meta.get("tasks_total"),
+                "complete": py_meta.get("complete"),
+                "final_cursors": py_meta.get("final_cursors"),
+            },
+            "visual_review": "not_performed",
+        }
+        (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        return report, 0
+
+    report = {
+        "status": "needs_hyperframes_render",
+        "bundle": {
+            "path": str(bundle_dir),
+            "relative_path": artifact_relative_path(bundle_dir),
+            "entry_html": str(bundle_meta["entry_html"]),
+            "audio_wav": str(bundle_meta["audio_wav"]) if bundle_meta["audio_wav"] else None,
+        },
+        "render_params": {
+            "Video": {"Quality": "standard"},
+            "Output": {"Format": "mp4", "Fps": cfg["fps"]},
+        },
+        "qa": {
+            "keyframes_sheet": str(qa_keyframes_path) if qa_keyframes_path.is_file() else None,
+            "keyframes_relative_path": artifact_relative_path(qa_keyframes_path) if qa_keyframes_path.is_file() else None,
+        },
+        "video": {"format": "mp4", "width": vid_w, "height": vid_h, "fps": cfg["fps"], "duration": cfg["duration"]},
+        "composition": {
+            "mode": cfg["mode"],
+            "theme": py_meta.get("theme", cfg["theme"]),
+            "audio": cfg["audio"],
+            "aspect": cfg["aspect"],
+            "title": cfg["title"] or "MERRY & BRIGHT // DEC 25",
+            "source_size": bundle_meta["source_size"],
+        },
+        "checks": {
+            "external_network_urls": 0,
+            "offline_only": True,
+            "deterministic_seed": cfg["seed"],
+            "audio_wav_ready": bundle_meta["audio_wav"] is not None,
+        },
+        "visual_review": "not_performed",
+    }
+    (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report, 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render Christmas GridPop Motion Poster in one fixed command.")
+    parser.add_argument("--out", required=True, help="Output directory")
+    parser.add_argument("--config-json", help="Inline JSON configuration object")
+    parser.add_argument("--config", help="Path to JSON configuration file")
+    parser.add_argument("--image", help="Input image path (shorthand alternative to --config-json)")
+    parser.add_argument("--mode", default="xmas", help="xmas | polaroid")
+    parser.add_argument("--theme", default="auto", help="auto | velvet | pine | frost | cocoa")
+    parser.add_argument("--audio", default="xmas", help="xmas | sfx | mute")
+    parser.add_argument("--aspect", default="auto", help="auto | 9:16 | 1:1 | 16:9")
+    parser.add_argument("--density", default="balanced", help="fast | balanced | cinema")
+    parser.add_argument("--title", default="", help="Optional holiday lookbook title")
+    parser.add_argument("--subtitle", default="", help="Optional holiday subtitle")
+    parser.add_argument("--fps", type=int, default=60, help="Output fps (24-60)")
+    parser.add_argument("--duration", type=float, default=19.5, help="Output duration in seconds")
+    parser.add_argument("--renderer", default="auto", help="auto | python | hyperframes")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out).expanduser()
+    out_dir = out_dir.resolve() if out_dir.is_absolute() else (Path.cwd() / out_dir).resolve()
+
+    try:
+        if args.config_json is not None:
+            try:
+                raw_data = json.loads(args.config_json)
+            except ValueError as exc:
+                raise RenderError("INVALID_CONFIG", f"Malformed --config-json: {exc}", "Pass a valid JSON object.") from exc
+            base_dir = Path.cwd()
+        elif args.config is not None:
+            cfg_path = Path(args.config).expanduser().resolve()
+            raw_text, base_dir = cfg_path.read_text(encoding="utf-8"), cfg_path.parent
+            try:
+                raw_data = json.loads(raw_text)
+            except ValueError as exc:
+                raise RenderError("INVALID_CONFIG", f"Malformed JSON config: {exc}") from exc
+        elif args.image is not None:
+            raw_data = {
+                "source": args.image,
+                "mode": args.mode,
+                "theme": args.theme,
+                "audio": args.audio,
+                "aspect": args.aspect,
+                "density": args.density,
+                "title": args.title,
+                "subtitle": args.subtitle,
+                "fps": args.fps,
+                "duration": args.duration,
+                "renderer": args.renderer,
+            }
+            base_dir = Path.cwd()
+        else:
+            raise RenderError("INVALID_CONFIG", "Provide --image, --config-json, or --config.")
+
+        cfg, src_path = validate_and_normalize_config(raw_data, base_dir)
+        result, code = run_pipeline(cfg, src_path, out_dir)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        raise SystemExit(code)
+    except RenderError as err:
+        fail_payload = {
+            "status": "failed",
+            "error": {"code": err.code, "message": err.message, "remedy": err.remedy, "details": err.details},
+        }
+        print(json.dumps(fail_payload, ensure_ascii=False, indent=2))
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
